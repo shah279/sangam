@@ -58,6 +58,21 @@ class PriceSymbolSourcingTests(unittest.TestCase):
         self.assertIn("watchlist", str(do.call_args_list[1]))
 
 
+class NseEquityListTests(unittest.TestCase):
+    @patch("sangam.db.time.sleep")
+    @patch("sangam.db._CLIENT.request", side_effect=httpx.ReadTimeout("hung"))
+    def test_unresponsive_nse_falls_back_to_local_copy_after_one_attempt(self, request, sleep):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "EQUITY_L.csv"
+            path.write_text("SYMBOL,NAME OF COMPANY\nTCS,Tata Consultancy Services Limited\n", encoding="utf-8")
+            with patch("sangam.db.NSE_EQUITY_LIST_LOCAL_PATH", path):
+                rows = db.fetch_nse_equity_list()
+
+        self.assertEqual([{"symbol": "TCS", "name": "Tata Consultancy Services Limited"}], rows)
+        self.assertEqual(1, request.call_count)
+        sleep.assert_not_called()
+
+
 class BseEquityListTests(unittest.TestCase):
     def test_returns_empty_when_local_file_missing(self):
         with patch("sangam.db.BSE_EQUITY_LIST_LOCAL_PATH", Path("/nonexistent/BSE_EQUITY_LIST.csv")):
@@ -704,6 +719,17 @@ class PriceTests(unittest.TestCase):
         self.assertEqual("SOMEBSESTOCK.BO", prices.yahoo_ticker("BSE:SOMEBSESTOCK"))
         self.assertIsNone(prices.yahoo_ticker("SECTOR:IT"))
         self.assertIsNone(prices.yahoo_ticker("MF:HDFC_FLEXI_CAP"))
+
+    @patch(
+        "sangam.prices.db.fetch_bse_equity_list",
+        return_value=[{"symbol": "ANSINDUS", "scrip_code": "531406", "name": "ANS Limited", "status": "Active"}],
+    )
+    def test_yahoo_ticker_translates_numeric_bse_codes(self, _bse):
+        prices._bse_ids_by_scrip_code.cache_clear()
+        self.addCleanup(prices._bse_ids_by_scrip_code.cache_clear)
+
+        self.assertEqual("ANSINDUS.BO", prices.yahoo_ticker("BSE:531406"))
+        self.assertEqual("999999.BO", prices.yahoo_ticker("BSE:999999"))
 
     def test_is_trading_day_excludes_weekend(self):
         self.assertTrue(prices.is_trading_day(datetime(2026, 9, 9, tzinfo=timezone.utc)))   # Wed

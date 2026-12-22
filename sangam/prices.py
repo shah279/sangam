@@ -16,6 +16,7 @@ this stage then would just re-confirm data that's already cached.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import lru_cache
 
 import httpx
 
@@ -36,13 +37,26 @@ _BSE_PREFIX = "BSE:"
 _UNPRICEABLE_PREFIXES = ("MF:", "SECTOR:", "INDEX:", "GROUP:", "COMMODITY:")
 
 
+@lru_cache(maxsize=1)
+def _bse_ids_by_scrip_code() -> dict[str, str]:
+    return {
+        row["scrip_code"]: row["symbol"]
+        for row in db.fetch_bse_equity_list()
+        if row["scrip_code"] and row["symbol"]
+    }
+
+
 def yahoo_ticker(symbol: str) -> str | None:
     """Map a resolved_symbol to the ticker Yahoo expects, or None if unsupported."""
     for prefix in _FOREIGN_PREFIXES:
         if symbol.startswith(prefix):
             return symbol[len(prefix):]
     if symbol.startswith(_BSE_PREFIX):
-        return f"{symbol[len(_BSE_PREFIX):]}.BO"
+        code = symbol[len(_BSE_PREFIX):]
+        if code.isdigit():
+            # Yahoo stopped serving numeric scrip codes; it wants the Security Id.
+            code = _bse_ids_by_scrip_code().get(code, code)
+        return f"{code}.BO"
     if symbol.startswith(_UNPRICEABLE_PREFIXES):
         return None
     return f"{symbol}.NS"

@@ -355,10 +355,10 @@ def fetch_nse_equity_list() -> list[dict]:
     and aren't in the broker instrument master's ticker-only names either.
 
     Tries the live URL first (freshest data), then falls back to a bundled
-    local copy at NSE_EQUITY_LIST_LOCAL_PATH if that fails — NSE's archive
-    subdomain is Akamai-fronted and unreliable from some networks (observed
-    hanging/blocked from a non-residential IP; unconfirmed whether Termux's
-    mobile IP fares better). The local copy goes stale over time (new IPOs,
+    local copy at NSE_EQUITY_LIST_LOCAL_PATH if that fails. NSE's archive
+    subdomain silently hangs for scripted requests (seen from both a Mac and
+    a phone), so it gets one short attempt: the default retries stalled every
+    run by about 3 minutes. The local copy goes stale over time (new IPOs,
     renamed companies) but that's a fine tradeoff against depending entirely
     on a scrape with no SLA. Refresh it occasionally by re-downloading from
     NSE's own site (nseindia.com -> Market Data -> Securities Available for
@@ -368,7 +368,7 @@ def fetch_nse_equity_list() -> list[dict]:
     degrade to its other sources instead of failing the pipeline.
     """
     try:
-        r = fetch_external(NSE_EQUITY_LIST_URL, timeout=30)
+        r = fetch_external(NSE_EQUITY_LIST_URL, timeout=8, max_attempts=1)
         r.raise_for_status()
         return _parse_nse_equity_csv(r.text)
     except httpx.HTTPError:
