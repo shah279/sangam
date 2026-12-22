@@ -94,11 +94,16 @@ fun <T> rememberComputed(vararg keys: Any?, compute: () -> T): T? {
     return result.value
 }
 
-/** Empty and error states: what happened, and what to do next. */
+/** Empty and error states that fill the screen: what happened, and what to do next. */
 @Composable
-fun Message(title: String, body: String, action: String? = null, onAction: () -> Unit = {}) {
+fun Message(title: String, body: String, action: String? = null, onAction: () -> Unit = {}) =
+    // Scrollable so pull-to-refresh works. That also means it can't go inside a list; use MessageBody there.
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { MessageBody(title, body, action, onAction) }
+
+@Composable
+fun MessageBody(title: String, body: String, action: String? = null, onAction: () -> Unit = {}) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 36.dp, vertical = 64.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 64.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

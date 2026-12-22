@@ -55,7 +55,7 @@ fun TodayScreen(nav: Navigator) {
                     }
                 }
                 if (picks.isEmpty()) item {
-                    Message("No buy calls yet", "No creator has backed a stock in this period. Try a longer one.")
+                    MessageBody("No buy calls yet", "No creator has backed a stock in this period. Try a longer one.")
                 } else {
                     item { TopPick(picks.first(), market.info[picks.first().name]) { nav.push(picks.first().detail()) } }
                     items(picks.drop(1), key = { it.name }) { pick -> StockRow(pick, market.info[pick.name]) { nav.push(pick.detail()) } }
