@@ -1,14 +1,13 @@
 package com.sangam.ui
 
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.HealthAndSafety
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -17,84 +16,85 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.sangam.ui.screens.*
 import com.sangam.ui.theme.SangamTheme
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun App() {
-    SangamTheme {
-        val nav = remember { Navigator(Screen.Consensus) }
-        val stateHolder = rememberSaveableStateHolder()
-        val current = nav.current
-        // OS back / swipe: pop the in-app stack instead of leaving the app.
-        SystemBackHandler(enabled = nav.canGoBack) { nav.pop() }
+val LocalSnackbar = staticCompositionLocalOf<SnackbarHostState> { error("No snackbar host") }
 
+private enum class Tab(val screen: Screen, val label: String, val icon: ImageVector) {
+    TODAY(Screen.Today, "Today", Icons.Outlined.Home),
+    STOCKS(Screen.Stocks, "Stocks", Icons.Outlined.Insights),
+    RADAR(Screen.Radar, "Radar", Icons.Outlined.BookmarkBorder),
+    CREATORS(Screen.Creators, "Creators", Icons.Outlined.PeopleOutline),
+}
+
+@Composable
+fun App() = SangamTheme {
+    val nav = remember { Navigator() }
+    val stateHolder = rememberSaveableStateHolder()
+    val snackbar = remember { SnackbarHostState() }
+    SystemBackHandler(enabled = nav.canGoBack) { nav.back() }
+
+    CompositionLocalProvider(LocalSnackbar provides snackbar) {
         Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(titleFor(current)) },
-                    navigationIcon = {
-                        if (nav.canGoBack) IconButton(onClick = { nav.pop() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                )
-            },
-            bottomBar = {
-                NavigationBar {
-                    tab(nav, current, Screen.Consensus, "Stocks", Icons.Default.BarChart)
-                    tab(nav, current, Screen.Sectors, "Sectors", Icons.Default.Category)
-                    tab(nav, current, Screen.BestPicks, "Best picks", Icons.Default.Star)
-                    tab(nav, current, Screen.Creators, "Creators", Icons.Default.People)
-                    tab(nav, current, Screen.Health, "Health", Icons.Default.HealthAndSafety)
-                }
-            }
+            contentWindowInsets = WindowInsets(0),
+            snackbarHost = { SnackbarHost(snackbar, if (nav.isRoot) Modifier else Modifier.navigationBarsPadding()) },
+            bottomBar = { if (nav.isRoot) TabBar(nav) },
         ) { padding ->
-            androidx.compose.foundation.layout.Box(Modifier.padding(padding)) {
-                // Preserve each screen's scroll + filter/sort state across navigation.
-                stateHolder.SaveableStateProvider(keyFor(current)) {
-                    when (val s = current) {
-                        Screen.Consensus -> StocksScreen(nav)
-                        Screen.Sectors -> SectorsScreen(nav)
-                        Screen.BestPicks -> BestPicksScreen(nav)
-                        Screen.Creators -> CreatorsScreen(nav)
-                        Screen.Health -> HealthScreen(nav)
-                        is Screen.StockDetail -> StockDetailScreen(nav, s.name, s.instrumentType)
-                        is Screen.CreatorDetail -> CreatorDetailScreen(nav, s.channelId, s.name)
-                        is Screen.VideoDetail -> VideoDetailScreen(nav, s.videoId, s.title)
+            AnimatedContent(
+                targetState = nav.current to nav.isRoot,
+                modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding(),
+                contentKey = { keyFor(it.first) },
+                transitionSpec = {
+                    val slide = when {
+                        initialState.second && targetState.second -> 0
+                        targetState.second -> -1
+                        else -> 1
                     }
-                }
+                    (fadeIn(tween(200)) + slideInHorizontally(tween(240)) { slide * it / 12 }) togetherWith fadeOut(tween(120))
+                },
+            ) { (screen, _) ->
+                stateHolder.SaveableStateProvider(keyFor(screen)) { Content(nav, screen) }
             }
         }
     }
 }
 
 @Composable
-private fun RowScope.tab(nav: Navigator, current: Screen, tab: Screen, label: String, icon: ImageVector) {
-    NavigationBarItem(
-        selected = current == tab,
-        onClick = { nav.selectTab(tab) },
-        icon = { Icon(icon, contentDescription = label) },
-        label = { Text(label) }
-    )
+private fun Content(nav: Navigator, screen: Screen) = when (screen) {
+    Screen.Today -> TodayScreen(nav)
+    Screen.Stocks -> StocksScreen(nav)
+    Screen.Radar -> RadarScreen(nav)
+    Screen.Creators -> CreatorsScreen(nav)
+    Screen.Search -> SearchScreen(nav)
+    Screen.Updates -> UpdatesScreen(nav)
+    is Screen.StockDetail -> StockDetailScreen(nav, screen.symbol, screen.spokenName)
+    is Screen.CreatorDetail -> CreatorDetailScreen(nav, screen.channelId, screen.name)
+    is Screen.VideoDetail -> VideoDetailScreen(nav, screen.videoId, screen.title)
 }
 
-private fun titleFor(s: Screen): String = when (s) {
-    Screen.Consensus -> "Sangam · Stocks"
-    Screen.Sectors -> "Sectors"
-    Screen.BestPicks -> "Best picks"
-    Screen.Creators -> "Creators"
-    Screen.Health -> "Fetch health"
-    is Screen.StockDetail -> s.name
-    is Screen.CreatorDetail -> s.name
-    is Screen.VideoDetail -> "Video"
+@Composable
+private fun TabBar(nav: Navigator) {
+    val c = SangamTheme.colors
+    Column {
+        HorizontalDivider()
+        NavigationBar(containerColor = c.surface) {
+            Tab.entries.forEach { tab ->
+                NavigationBarItem(
+                    selected = nav.current == tab.screen,
+                    onClick = { nav.selectTab(tab.screen) },
+                    icon = { Icon(tab.icon, contentDescription = null) },
+                    label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = c.ink, selectedTextColor = c.ink, indicatorColor = c.raised,
+                        unselectedIconColor = c.muted, unselectedTextColor = c.muted,
+                    ),
+                )
+            }
+        }
+    }
 }
 
 private fun keyFor(s: Screen): String = when (s) {
-    Screen.Consensus -> "stocks"
-    Screen.Sectors -> "sectors"
-    Screen.BestPicks -> "best_picks"
-    Screen.Creators -> "creators"
-    Screen.Health -> "health"
-    is Screen.StockDetail -> "stock:${s.name}"
+    is Screen.StockDetail -> "stock:${s.symbol}"
     is Screen.CreatorDetail -> "creator:${s.channelId}"
     is Screen.VideoDetail -> "video:${s.videoId}"
+    else -> s.toString()
 }

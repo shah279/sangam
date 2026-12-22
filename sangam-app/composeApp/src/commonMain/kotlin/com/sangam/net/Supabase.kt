@@ -27,6 +27,7 @@ object Supabase {
     }
 
     private val client = HttpClient(platformEngine()) {
+        expectSuccess = true
         install(ContentNegotiation) { json(json) }
     }
 

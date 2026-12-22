@@ -1,184 +1,128 @@
 package com.sangam.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sangam.data.Repository
-import com.sangam.model.WatchlistItem
+import com.sangam.model.RadarEntry
 import com.sangam.ui.*
-import com.sangam.ui.components.Pill
-import com.sangam.ui.theme.SangamColors
-import com.sangam.util.relativeDay
+import com.sangam.ui.components.*
+import com.sangam.ui.theme.SangamTheme
+import com.sangam.util.*
 import kotlinx.coroutines.launch
-import kotlin.math.round
 
-/** Picks added from a Stock screen (or typed in directly here): entry price
- * captured at add-time vs. the latest cached close, so you can review
- * whether it went positive or negative. */
+private fun RadarEntry.price(): Double? = info?.quote?.close ?: closes.lastOrNull()
+private fun RadarEntry.change(): Double? = item.entryPrice?.let { entry -> price()?.let { percentChange(entry, it) } }
+
+/** Stocks you chose to follow, best performer first. */
 @Composable
 fun RadarScreen(nav: Navigator) {
-    var refreshKey by remember { mutableStateOf(0) }
-    var showAddDialog by remember { mutableStateOf(false) }
+    val c = SangamTheme.colors
     val scope = rememberCoroutineScope()
-    val state by loadState(refreshKey) {
-        val items = Repository.watchlist()
-        val symbols = items.map { it.symbol }.distinct()
-        Triple(
-            items,
-            Repository.latestPrices(symbols),
-            // instrument_names keys BSE rows with the same "BSE:" prefix watchlist
-            // uses, so this looks up the raw symbol as-is — never the stripped
-            // display form, which could collide with an unrelated NSE ticker.
-            Repository.instrumentNames(symbols),
-        )
-    }
+    val snackbar = LocalSnackbar.current
+    val loader = rememberLoader { Repository.radar() }
+    var removed by remember { mutableStateOf(emptySet<Long>()) }
+    val entries = loader.data?.filter { it.item.id !in removed }?.sortedByDescending { it.change() ?: Double.NEGATIVE_INFINITY }
 
-    Box(Modifier.fillMaxSize()) {
-        AsyncContent(state) { (items, prices, names) ->
-            if (items.isEmpty()) {
-                EmptyHint("Add a pick from its Stock screen, or tap + to add a symbol directly.")
-            } else {
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 88.dp),
-                ) {
-                    items(items, key = { it.id ?: it.symbol }) { item ->
-                        RadarRow(item, prices[item.symbol]?.close, names[item.symbol]) {
-                            scope.launch {
-                                item.id?.let { Repository.removeFromWatchlist(it) }
-                                refreshKey++
-                            }
-                        }
-                    }
-                }
+    fun remove(entry: RadarEntry) {
+        val id = entry.item.id ?: return
+        removed = removed + id
+        scope.launch {
+            if (runCatching { Repository.removeFromWatchlist(id) }.isFailure) {
+                removed = removed - id
+                snackbar.showSnackbar("Couldn't remove it. Check your connection and try again.")
+                return@launch
+            }
+            val name = displayName(entry.info, entry.item.symbol.substringAfter(":"))
+            if (snackbar.showSnackbar("$name removed", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                val item = entry.item
+                if (runCatching { Repository.addToWatchlist(item.symbol, item.entryPrice, item.note, item.addedAt) }.isSuccess) loader.run()
+                else snackbar.showSnackbar("Couldn't undo. Check your connection, then add it again.")
             }
         }
-        FloatingActionButton(
-            onClick = { showAddDialog = true },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        ) { Icon(Icons.Default.Add, contentDescription = "Add symbol to radar") }
     }
 
-    if (showAddDialog) {
-        AddSymbolDialog(
-            onDismiss = { showAddDialog = false },
-            onAdd = { symbol ->
-                scope.launch {
-                    // May be null for a brand-new symbol never mentioned or added before —
-                    // prices.py backfills it on its next run since watchlist symbols are
-                    // now part of its pricing universe too.
-                    val price = Repository.latestPrices(listOf(symbol))[symbol]?.close
-                    Repository.addToWatchlist(symbol, price)
-                    showAddDialog = false
-                    refreshKey++
+    Column(Modifier.fillMaxSize()) {
+        RootHeader("Radar", entries?.let { if (it.size == 1) "1 stock you are watching" else "${it.size} stocks you are watching" }) {
+            FilledIconButton({ nav.push(Screen.Search) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, "Add a stock") }
+        }
+        Loaded(loader) {
+            val list = entries.orEmpty()
+            if (list.isEmpty()) Message("Nothing on your radar yet", "Find a stock and add it. You'll see how its price moves from that day on.", "Find a stock") { nav.push(Screen.Search) }
+            else LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), PaddingValues(bottom = 24.dp)) {
+                item { Summary(list.mapNotNull { it.change() }) }
+                items(list, key = { it.item.id ?: it.item.symbol }) { entry ->
+                    SwipeToRemove({ remove(entry) }, Modifier.animateItem()) { RadarRow(entry) { nav.push(Screen.StockDetail(entry.item.symbol, displayName(entry.info, entry.item.symbol.substringAfter(":")))) } }
                 }
-            },
-        )
-    }
-}
-
-@Composable
-private fun AddSymbolDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
-    var symbol by remember { mutableStateOf("") }
-    var exchange by remember { mutableStateOf("NSE") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add to radar") },
-        text = {
-            Column {
-                Text(
-                    "Enter the ticker symbol (e.g. RELIANCE, TCS) — not the company name.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = symbol,
-                    onValueChange = { symbol = it.uppercase() },
-                    label = { Text("Symbol") },
-                    singleLine = true,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = exchange == "NSE", onClick = { exchange = "NSE" }, label = { Text("NSE") })
-                    FilterChip(selected = exchange == "BSE", onClick = { exchange = "BSE" }, label = { Text("BSE") })
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Only pick BSE if this stock has no NSE listing.",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val trimmed = symbol.trim()
-                    onAdd(if (exchange == "BSE") "BSE:$trimmed" else trimmed)
-                },
-                enabled = symbol.isNotBlank(),
-            ) { Text("Add") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun RadarRow(item: WatchlistItem, currentPrice: Double?, companyName: String?, onRemove: () -> Unit) {
-    val entry = item.entryPrice
-    val change = if (entry != null && entry != 0.0 && currentPrice != null) {
-        (currentPrice - entry) / entry * 100
-    } else null
-
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Row(
-            Modifier.padding(14.dp).fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(displaySymbol(item.symbol), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (item.symbol.startsWith("BSE:")) Pill("BSE", MaterialTheme.colorScheme.secondary)
-                }
-                companyName?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
-                Text(
-                    "Added ${relativeDay(item.addedAt)}" + (entry?.let { " · entry ₹${round(it * 100) / 100}" } ?: ""),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(horizontalAlignment = Alignment.End) {
+                item {
                     Text(
-                        currentPrice?.let { "₹${round(it * 100) / 100}" } ?: "no price yet",
-                        style = MaterialTheme.typography.bodyMedium,
+                        "The dotted line is the price when you added it. Swipe a stock left to remove it.",
+                        Modifier.padding(horizontal = Gutter, vertical = 14.dp), style = MaterialTheme.typography.bodySmall, color = c.muted,
                     )
-                    change?.let {
-                        Text(
-                            "${if (it >= 0) "+" else ""}${round(it * 100) / 100}%",
-                            color = if (it >= 0) SangamColors.buy else SangamColors.sell,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-                IconButton(onClick = onRemove) {
-                    Icon(Icons.Default.Close, contentDescription = "Remove from radar")
                 }
             }
         }
     }
 }
 
-/** watchlist.symbol carries a "BSE:" prefix for BSE-only picks (see prices.py's
- * yahoo_ticker); strip it for display, showing a badge instead. */
-private fun displaySymbol(symbol: String): String = symbol.removePrefix("BSE:")
+@Composable
+private fun Summary(changes: List<Double>) {
+    if (changes.isEmpty()) return
+    val c = SangamTheme.colors
+    val up = changes.count { it >= 0 }
+    Surface(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, bottom = 14.dp), shape = MaterialTheme.shapes.large, color = c.surface) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("$up of ${changes.size} ${if (up == 1) "is" else "are"} up", style = MaterialTheme.typography.headlineSmall)
+                Text("since you added them", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("Average", style = MaterialTheme.typography.bodySmall, color = c.muted)
+                Change(changes.average(), MaterialTheme.typography.titleLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadarRow(entry: RadarEntry, onClick: () -> Unit) = ListRow(onClick) {
+    val item = entry.item
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(displayName(entry.info, item.symbol.substringAfter(":")), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val added = localDate(item.addedAt)?.let(::dayMonth) ?: ""
+        Text(
+            item.entryPrice?.let { "${money(it, item.symbol)} on $added" } ?: "Added $added, price coming tonight",
+            style = MaterialTheme.typography.bodySmall, color = SangamTheme.colors.muted,
+        )
+    }
+    item.entryPrice?.let { Sparkline(entry.closes, it, Modifier.size(74.dp, 36.dp)) }
+    Column(Modifier.widthIn(min = 84.dp), horizontalAlignment = Alignment.End) {
+        entry.price()?.let { Text(money(it, item.symbol), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) }
+        entry.change()?.let { Change(it) }
+    }
+}
+
+@Composable
+private fun SwipeToRemove(onRemove: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
+    val c = SangamTheme.colors
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) onRemove(); true })
+    SwipeToDismissBox(
+        state, modifier = modifier, enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(Modifier.fillMaxSize().background(c.raised).padding(horizontal = Gutter), Alignment.CenterEnd) {
+                Text("Remove", style = MaterialTheme.typography.titleSmall)
+            }
+        },
+    ) { Box(Modifier.background(c.ground)) { content() } }
+}

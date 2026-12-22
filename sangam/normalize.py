@@ -82,7 +82,7 @@ STOCK_ALIASES: dict[str, tuple[str, ...]] = {
     # "Shipa" is a recurring transcript mishearing of "Shilpa" for this stock.
     "SHILPAMED": ("Shilpa Medicare", "Shipa Medicare"),
     "SONACOMS": ("Sona BLW", "Sona Comstar", "Sona BLW Precision Forgings"),
-    "STLTECH": ("Sterlite Technologies", "STL Tech"),
+    "STLTECH": ("Sterlite Technologies", "Sterlite Tech", "STL Tech"),
     "SUZLON": ("Suzlon", "Suzlon Energy"),
     "SWIGGY": ("Swiggy",),
     "TATAMOTORS": ("Tata Motors",),
@@ -99,7 +99,7 @@ STOCK_ALIASES: dict[str, tuple[str, ...]] = {
     "ZEEL": ("Zee Entertainment", "Zee Entertainment Enterprises"),
     # "Zen Tech" is a common abbreviation of the registered "Zen Technologies".
     "ZENTEC": ("Zen Tech",),
-    "NASDAQ:NVDA": ("Nvidia", "NVIDIA"),
+    "NASDAQ:NVDA": ("Nvidia", "NVIDIA", "एनवीडिया"),
     "NYSE:WMT": ("Walmart",),
 }
 

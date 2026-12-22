@@ -4,61 +4,53 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.sangam.data.Repository
-import com.sangam.model.Mention
-import com.sangam.model.Video
 import com.sangam.ui.*
 import com.sangam.ui.components.*
 import com.sangam.util.relativeDay
 
 @Composable
 fun VideoDetailScreen(nav: Navigator, videoId: String, title: String) {
-    val state by loadState(videoId) { Repository.video(videoId) to Repository.mentionsForVideo(videoId) }
     val uri = LocalUriHandler.current
-    val listState = rememberLazyListState()
-    AsyncContent(state) { (video, mentions) ->
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
-            item {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(video?.title ?: title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(relativeDay(video?.publishedAt), style = MaterialTheme.typography.labelMedium)
-                    (video?.url)?.let { url ->
-                        Button(onClick = { uri.openUri(url) }) { Text("Watch on YouTube") }
-                    }
-                    video?.summary?.let {
-                        Text("Summary", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(it, style = MaterialTheme.typography.bodyMedium)
+    val loader = rememberLoader(videoId) {
+        val mentions = Repository.mentionsForVideo(videoId)
+        Triple(Repository.video(videoId), mentions, Repository.stockInfo(mentions.filter { it.instrumentType == "stock" }.mapNotNull { it.resolvedSymbol }))
+    }
+    Column(Modifier.fillMaxSize()) {
+        val channel = loader.data?.second?.firstNotNullOfOrNull { it.video?.channel?.name }
+        BackHeader(listOfNotNull(channel, relativeDay(loader.data?.first?.publishedAt).ifBlank { null }).joinToString(", "), nav::back)
+        Loaded(loader) { (video, mentions, info) ->
+            LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), pushedListPadding()) {
+                item {
+                    Column(Modifier.padding(horizontal = Gutter, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(video?.title ?: title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                        video?.url?.let { url -> PrimaryButton("Watch on YouTube", icon = Icons.Rounded.PlayArrow) { uri.openUri(url) } }
+                        video?.summary?.takeIf { it.isNotBlank() }?.let {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SectionTitle("In short")
+                                Text(it, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
                     }
                 }
-            }
-            if (mentions.isNotEmpty()) item {
-                Text("Mentions", Modifier.padding(start = 16.dp, top = 8.dp),
-                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            }
-            items(mentions) { m -> MentionDetailRow(m) }
-        }
-    }
-}
-
-/** Detail view: shows the LONG note (full detail), unlike list rows. */
-@Composable
-private fun MentionDetailRow(m: Mention) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(m.rawMention ?: "—", fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                m.instrumentType?.let { Pill(it, MaterialTheme.colorScheme.secondary) }
-                ActionPill(m.action); ConvictionPill(m.conviction)
-            }
-            Text(m.longNote ?: m.note ?: "", style = MaterialTheme.typography.bodyMedium)
-            m.evidence?.takeIf { it.isNotBlank() }?.let {
-                Text("“$it”", style = MaterialTheme.typography.labelSmall)
+                item {
+                    SectionTitle(if (mentions.isEmpty()) "No stocks mentioned" else "Stocks mentioned", Modifier.padding(start = Gutter, end = Gutter, top = 16.dp, bottom = 10.dp))
+                }
+                items(mentions) { m ->
+                    val symbol = m.resolvedSymbol ?: m.rawMention.orEmpty()
+                    val name = if (m.instrumentType == "stock") displayName(info[symbol], m.rawMention ?: symbol) else themeName(symbol)
+                    CallRow(m, name, sebi = false, since = null, detail = true) { nav.push(Screen.StockDetail(symbol, m.rawMention ?: symbol)) }
+                }
             }
         }
     }

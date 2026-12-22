@@ -2,47 +2,191 @@ package com.sangam.data
 
 import com.sangam.model.*
 import com.sangam.net.Supabase
-import io.ktor.http.encodeURLQueryComponent
 import com.sangam.util.parseInstant
+import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
+import kotlinx.datetime.toLocalDateTime
 
 object Repository {
 
     private const val MENTION_EMBED =
         "video:videos(title,url,published_at,channel_id,channel:channels(name,source_type,is_sebi_registered,platform))"
 
-    suspend fun runs(): List<Run> =
-        Supabase.select("runs", "select=*&order=id.desc&limit=40")
-
-    suspend fun health(): HealthSnapshot {
-        val states: List<PipelineState> =
-            Supabase.select("videos", "select=transcript_status,extract_status&limit=2000")
-        val queued = setOf("pending", "retry")
-        return HealthSnapshot(
-            runs = runs(),
-            totalVideos = states.size,
-            captionBacklog = states.count { it.transcriptStatus in queued },
-            extractionBacklog = states.count { it.extractStatus in queued },
-            terminalErrors = states.count {
-                it.transcriptStatus == "error" || it.extractStatus == "error"
-            },
-        )
-    }
+    // PostgREST returns at most 1000 rows; 100 symbols x 10 calendar days stays under that.
+    private const val QUOTE_CHUNK = 100
+    private const val QUOTE_DAYS = 10
 
     private const val TTL_MS = 120_000L
     private fun now() = Clock.System.now().toEpochMilliseconds()
+    private fun fresh(at: Long) = now() - at < TTL_MS
+
     private var mentionsCache: Pair<Long, List<Mention>>? = null
     private var channelsCache: Pair<Long, List<Channel>>? = null
+    private val infoCache = mutableMapOf<String, Pair<Long, StockInfo>>()
+
+    fun clearCache() {
+        mentionsCache = null
+        channelsCache = null
+        infoCache.clear()
+    }
+
+    /** Quoted PostgREST value, so symbols and names may contain ":", "," or "(". */
+    private fun quoted(value: String) =
+        "\"${value.replace("\\", "").replace("\"", "")}\"".encodeURLParameter()
+
+    private fun inList(values: Collection<String>) = "in.(${values.joinToString(",") { quoted(it) }})"
+
+    // --- Pipeline status ---
+
+    suspend fun lastRun(): Run? =
+        Supabase.select<Run>("runs", "select=*&status=neq.running&order=id.desc&limit=1").firstOrNull()
+
+    suspend fun health(): HealthSnapshot = coroutineScope {
+        val runs = async { Supabase.select<Run>("runs", "select=*&order=id.desc&limit=30") }
+        val captions = async { countVideos("transcript_status=in.(pending,retry)") }
+        val reading = async { countVideos("extract_status=in.(pending,retry)&transcript_status=in.(done,unavailable)") }
+        val errors = async { countVideos("or=(transcript_status.eq.error,extract_status.eq.error)") }
+        HealthSnapshot(runs.await(), captions.await(), reading.await(), errors.await())
+    }
+
+    private suspend fun countVideos(filter: String): Int =
+        Supabase.select<VideoId>("videos", "select=video_id&$filter").size
+
+    // --- Stocks ---
+
+    /** Name and price per symbol, loaded together and cached briefly. */
+    suspend fun stockInfo(symbols: Collection<String>): Map<String, StockInfo> = coroutineScope {
+        val wanted = symbols.distinct()
+        wanted.filter { s -> infoCache[s]?.let { fresh(it.first) } != true }.chunked(QUOTE_CHUNK).map { chunk ->
+            async {
+                val filter = "symbol=${inList(chunk)}"
+                val since = Clock.System.now().toLocalDateTime(TimeZone.UTC).date.minus(QUOTE_DAYS, DateTimeUnit.DAY)
+                val names = async {
+                    Supabase.select<InstrumentName>("instrument_names", "$filter&select=*").associate { it.symbol to it.name }
+                }
+                val closes = async {
+                    Supabase.select<PricePoint>(
+                        "price_points", "$filter&price_date=gte.$since&select=symbol,price_date,close&order=price_date.desc"
+                    ).groupBy { it.symbol }
+                }
+                chunk.forEach { s ->
+                    val latest = closes.await()[s].orEmpty()
+                    val quote = latest.firstOrNull()?.let { Quote(it.close, latest.getOrNull(1)?.close) }
+                    infoCache[s] = now() to StockInfo(names.await()[s], quote)
+                }
+            }
+        }.awaitAll()
+        wanted.mapNotNull { s -> infoCache[s]?.let { s to it.second } }.toMap()
+    }
+
+    suspend fun market(): Market {
+        val mentions = recentMentions()
+        return Market(mentions, stockInfo(mentions.filter { it.instrumentType == "stock" }.mapNotNull { it.resolvedSymbol }))
+    }
+
+    suspend fun recentMentions(): List<Mention> {
+        mentionsCache?.let { if (fresh(it.first)) return it.second }
+        val data: List<Mention> =
+            Supabase.select("mentions", "select=*,$MENTION_EMBED&order=created_at.desc&limit=1000")
+        mentionsCache = now() to data
+        return data
+    }
+
+    suspend fun stockPage(name: String): StockPage = coroutineScope {
+        val mentions = async { mentionsForStock(name) }
+        val info = async { stockInfo(listOf(name))[name] }
+        val history = async { priceHistory(name) }
+        val watched = async {
+            Supabase.select<WatchlistItem>("watchlist", "symbol=eq.${literal(name)}&select=*&limit=1").firstOrNull()
+        }
+        StockPage(mentions.await(), info.await(), history.await(), watched.await())
+    }
+
+    // eq.<value> takes the rest of the parameter literally, so it must not be quoted.
+    private fun literal(value: String) = value.encodeURLParameter()
+
+    private suspend fun priceHistory(symbol: String, from: String? = null): List<PricePoint> =
+        Supabase.select(
+            "price_points",
+            "symbol=eq.${literal(symbol)}${from?.let { "&price_date=gte.$it" } ?: ""}" +
+                "&select=symbol,price_date,close&order=price_date.asc"
+        )
+
+    private suspend fun mentionsForStock(name: String): List<Mention> =
+        Supabase.select<Mention>(
+            "mentions",
+            "or=(resolved_symbol.eq.${quoted(name)},raw_mention.eq.${quoted(name)})&select=*,$MENTION_EMBED"
+        ).latestFirst()
+
+    /** Listed companies whose name, symbol or BSE number matches [query]. */
+    suspend fun searchInstruments(query: String): List<InstrumentName> {
+        val term = query.filter { it.isLetterOrDigit() || it in " &-." }.trim()
+        if (term.length < 2) return emptyList()
+        val found: List<InstrumentName> = Supabase.select(
+            "instrument_names",
+            "or=(symbol.ilike.${quoted("$term*")},symbol.ilike.${quoted("BSE:$term*")},name.ilike.${quoted("*$term*")})" +
+                "&select=symbol,name&limit=200"
+        )
+        return withContext(Dispatchers.Default) { rankInstruments(term, found) }
+    }
+
+    // --- Radar ---
+
+    suspend fun radar(): List<RadarEntry> = coroutineScope {
+        val items: List<WatchlistItem> = Supabase.select("watchlist", "select=*&order=added_at.desc")
+        val info = async { stockInfo(items.map { it.symbol }) }
+        val closes = items.map { async { priceHistory(it.symbol, it.addedAt?.take(10)).map(PricePoint::close) } }.awaitAll()
+        items.zip(closes) { item, history -> RadarEntry(item, info.await()[item.symbol], history) }
+    }
+
+    suspend fun addToWatchlist(symbol: String, entryPrice: Double?, note: String? = null, addedAt: String? = null): WatchlistItem =
+        Supabase.insert<NewWatchlistItem, WatchlistItem>(
+            "watchlist", NewWatchlistItem(symbol, entryPrice, note, addedAt)
+        ).first()
+
+    suspend fun removeFromWatchlist(id: Long) = Supabase.delete("watchlist", "id=eq.$id")
+
+    // --- Creators and videos ---
 
     suspend fun channels(): List<Channel> {
-        channelsCache?.let { if (now() - it.first < TTL_MS) return it.second }
+        channelsCache?.let { if (fresh(it.first)) return it.second }
         val data: List<Channel> = Supabase.select("channels", "select=*&order=name")
         channelsCache = now() to data
         return data
     }
 
-    suspend fun videosForChannel(channelId: String): List<Video> =
-        Supabase.select("videos", "channel_id=eq.$channelId&select=*&order=published_at.desc&limit=60")
+    /** Creators with the date of their newest video, most recently active first. */
+    suspend fun creatorsByRecency(): List<Pair<Channel, String?>> {
+        val recent: List<ChannelVideoDate> =
+            Supabase.select("videos", "select=channel_id,published_at&order=published_at.desc&limit=1000")
+        val latest = recent.groupBy { it.channelId }
+            .mapValues { (_, vs) -> vs.maxByOrNull { parseInstant(it.publishedAt)?.toEpochMilliseconds() ?: 0L }?.publishedAt }
+        return channels().map { it to latest[it.channelId] }
+            .sortedByDescending { parseInstant(it.second)?.toEpochMilliseconds() ?: 0L }
+    }
+
+    /** Per-creator performance of buy calls, computed by the creator_scorecard view. */
+    suspend fun creatorScorecard(): List<ScorecardEntry> = Supabase.select("creator_scorecard", "select=*")
+
+    suspend fun creatorPage(channelId: String): CreatorPage = coroutineScope {
+        val score = async {
+            Supabase.select<ScorecardEntry>("creator_scorecard", "channel_id=eq.$channelId&select=*").firstOrNull()
+        }
+        val videos: List<Video> =
+            Supabase.select("videos", "channel_id=eq.$channelId&select=*&order=published_at.desc&limit=60")
+        val mentions = if (videos.isEmpty()) emptyList() else Supabase.select<Mention>(
+            "mentions", "video_id=${inList(videos.map { it.videoId })}&select=*,$MENTION_EMBED"
+        ).latestFirst()
+        CreatorPage(mentions, videos, score.await())
+    }
 
     suspend fun video(videoId: String): Video? =
         Supabase.select<Video>("videos", "video_id=eq.$videoId&select=*&limit=1").firstOrNull()
@@ -50,75 +194,28 @@ object Repository {
     suspend fun mentionsForVideo(videoId: String): List<Mention> =
         Supabase.select("mentions", "video_id=eq.$videoId&select=*,$MENTION_EMBED")
 
-    /** All mentions across a creator's videos = that creator's stock recommendations. */
-    suspend fun mentionsForChannel(channelId: String): List<Mention> {
-        val ids = videosForChannel(channelId).map { it.videoId }
-        if (ids.isEmpty()) return emptyList()
-        val inList = ids.joinToString(",")
-        return Supabase.select<Mention>("mentions", "video_id=in.($inList)&select=*,$MENTION_EMBED").latestFirst()
-    }
-
-    suspend fun mentionsForStock(name: String): List<Mention> {
-        val n = name.encodeURLQueryComponent()
-        return Supabase.select<Mention>(
-            "mentions",
-            "or=(resolved_symbol.eq.$n,raw_mention.eq.$n)&select=*,$MENTION_EMBED"
-        ).latestFirst()
-    }
-
-    // Sort mentions newest-first by the source video's publish date.
     private fun List<Mention>.latestFirst(): List<Mention> =
-        sortedByDescending { parseInstant(it.video?.publishedAt)?.toEpochMilliseconds() ?: 0L }
+        sortedByDescending { it.video?.publishedMs ?: 0L }
+}
 
-    /** Raw recent mentions (with creator embedded) — grouped in the UI so date
-     *  filters can be applied before aggregating. */
-    suspend fun recentMentions(): List<Mention> {
-        mentionsCache?.let { if (now() - it.first < TTL_MS) return it.second }
-        val data: List<Mention> =
-            Supabase.select("mentions", "select=*,$MENTION_EMBED&order=created_at.desc&limit=1000")
-        mentionsCache = now() to data
-        return data
+/**
+ * Best match first, one row per company. NSE listings win over the same company on
+ * BSE, and a BSE letter code wins over its number.
+ */
+fun rankInstruments(term: String, found: List<InstrumentName>): List<InstrumentName> {
+    val t = term.lowercase()
+    fun code(i: InstrumentName) = i.symbol.substringAfter(":").lowercase()
+    fun rank(i: InstrumentName) = when {
+        code(i) == t -> 0
+        i.name.lowercase().startsWith(t) -> 1
+        code(i).startsWith(t) -> 2
+        else -> 3
     }
-
-    /** Latest cached close per symbol (from the `latest_prices` view), keyed by symbol. */
-    suspend fun latestPrices(symbols: List<String>): Map<String, PricePoint> {
-        if (symbols.isEmpty()) return emptyMap()
-        val inList = symbols.joinToString(",") { it.encodeURLQueryComponent() }
-        val points: List<PricePoint> = Supabase.select("latest_prices", "symbol=in.($inList)&select=*")
-        return points.associateBy { it.symbol }
-    }
-
-    /** Company name per symbol, for display alongside a bare ticker (NSE-listed only). */
-    suspend fun instrumentNames(symbols: List<String>): Map<String, String> {
-        if (symbols.isEmpty()) return emptyMap()
-        val inList = symbols.joinToString(",") { it.encodeURLQueryComponent() }
-        val names: List<InstrumentName> = Supabase.select("instrument_names", "symbol=in.($inList)&select=*")
-        return names.associate { it.symbol to it.name }
-    }
-
-    /** Per-creator forward-return performance on bullish calls (computed server-side —
-     * see the creator_scorecard view — since it joins against years of price history). */
-    suspend fun creatorScorecard(): List<ScorecardEntry> =
-        Supabase.select("creator_scorecard", "select=*")
-
-    suspend fun watchlist(): List<WatchlistItem> =
-        Supabase.select("watchlist", "select=*&order=added_at.desc")
-
-    suspend fun addToWatchlist(symbol: String, entryPrice: Double?, note: String? = null): WatchlistItem =
-        Supabase.insert<NewWatchlistItem, WatchlistItem>("watchlist", NewWatchlistItem(symbol, entryPrice, note)).first()
-
-    suspend fun removeFromWatchlist(id: Long) = Supabase.delete("watchlist", "id=eq.$id")
-
-    /** Creators sorted by their most recent published video (most active on top). */
-    suspend fun creatorsByRecency(): List<Pair<Channel, String?>> {
-        val chans = channels()
-        val recent: List<ChannelVideoDate> =
-            Supabase.select("videos", "select=channel_id,published_at&order=published_at.desc&limit=1500")
-        val latest = recent.groupBy { it.channelId }
-            .mapValues { (_, vs) -> vs.maxByOrNull { parseInstant(it.publishedAt)?.toEpochMilliseconds() ?: 0L }?.publishedAt }
-        return chans.map { it to latest[it.channelId] }
-            .sortedByDescending { parseInstant(it.second)?.toEpochMilliseconds() ?: 0L }
-    }
+    return found
+        .sortedWith(compareBy({ ":" in it.symbol }, { code(it).all(Char::isDigit) }))
+        .distinctBy { it.name.lowercase().filter(Char::isLetterOrDigit).removeSuffix("limited").removeSuffix("ltd") }
+        .sortedWith(compareBy({ rank(it) }, { it.name.length }))
+        .take(30)
 }
 
 private val GENERIC_INSTRUMENT_MENTIONS = setOf(
@@ -144,11 +241,15 @@ fun buildConsensus(mentions: List<Mention>): List<ConsensusItem> =
                     compareBy<Mention> { it.confidence ?: 0.0 }
                         .thenBy { it.conviction ?: 0 }
                         .thenBy {
-                            parseInstant(it.video?.publishedAt)?.toEpochMilliseconds() ?: 0L
+                            it.video?.publishedMs ?: 0L
                         }
                 )
             }
             val convictions = creatorMentions.mapNotNull { it.conviction }
+            val newestFirst = creatorMentions.sortedByDescending {
+                it.video?.publishedMs ?: 0L
+            }
+            val backing = newestFirst.filter { stanceOf(it.action) == Stance.BUY }
             ConsensusItem(
                 name = key.first,
                 instrumentType = key.second,
@@ -157,11 +258,12 @@ fun buildConsensus(mentions: List<Mention>): List<ConsensusItem> =
                 avgConviction = if (convictions.isEmpty()) 0.0 else convictions.average(),
                 topConviction = convictions.maxOrNull() ?: 0,
                 actionCounts = creatorMentions.mapNotNull { it.action }.groupingBy { it }.eachCount(),
-                sampleNote = creatorMentions.maxByOrNull {
-                    parseInstant(it.video?.publishedAt)?.toEpochMilliseconds() ?: 0L
-                }?.note,
-                latestAt = ms.mapNotNull { it.video?.publishedAt }
-                    .maxByOrNull { parseInstant(it)?.toEpochMilliseconds() ?: 0L },
+                sampleNote = newestFirst.firstOrNull()?.note,
+                latestMs = ms.maxOf { it.video?.publishedMs ?: 0L },
+                rawName = ms.mapNotNull { it.rawMention?.trim() }.groupingBy { it }.eachCount()
+                    .maxByOrNull { it.value }?.key ?: key.first,
+                backers = backing.mapNotNull { it.video?.channel?.name },
+                backerNote = backing.firstNotNullOfOrNull { it.note?.takeIf(String::isNotBlank) },
             )
         }
         .sortedWith(compareByDescending<ConsensusItem> { it.channels }

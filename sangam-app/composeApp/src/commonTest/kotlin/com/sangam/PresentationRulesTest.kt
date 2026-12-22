@@ -1,0 +1,61 @@
+package com.sangam
+
+import com.sangam.data.*
+import com.sangam.model.*
+import com.sangam.util.*
+import kotlin.test.*
+
+class PresentationRulesTest {
+    @Test fun moneyUsesIndianGroupingAndDollarsForUsStocks() {
+        assertEquals("₹29.91", money(29.91))
+        assertEquals("₹7,226.50", money(7226.5, "POLYCAB"))
+        assertEquals("₹12,34,567.00", money(1234567.0))
+        assertEquals("$1,234,567.80", money(1234567.8, "NASDAQ:NVDA"))
+        assertEquals("₹1,000.00", money(999.999))
+    }
+
+    @Test fun percentAndNames() {
+        assertEquals("2.9%", percent(-2.94))
+        assertEquals("0.0%", percent(0.04))
+        assertEquals("Polycab India", shortCompanyName("Polycab India Limited"))
+        assertEquals("Aegis Logistics", shortCompanyName("Aegis Logistics Ltd."))
+        assertEquals("531406, BSE", tickerLabel("BSE:531406"))
+        assertEquals("RRKABEL, NSE", tickerLabel("RRKABEL"))
+    }
+
+    @Test fun verdictsAreWrittenInPlainWords() {
+        assertEquals("2 of 3 say buy", votesOf(mapOf("buy" to 1, "wait_for_dip" to 1, "neutral" to 1)).verdict())
+        assertEquals("Split: 1 buy, 1 sell", votesOf(mapOf("buy" to 1, "sell" to 1, "hold" to 1)).verdict())
+        assertEquals("1 creator says sell", votesOf(mapOf("sell" to 1)).verdict())
+        assertEquals("1 creator, neutral", votesOf(mapOf("hold" to 1)).verdict())
+        assertEquals("4 creators, all neutral", votesOf(mapOf("neutral" to 3, "radar" to 1)).verdict())
+    }
+
+    private fun item(name: String, conviction: Double, vararg actions: Pair<String, Int>) =
+        ConsensusItem(name, "stock", actions.sumOf { it.second }, 1, conviction, 5, mapOf(*actions), null)
+
+    @Test fun bestPicksRankByNetBuyersThenShareAndDropNetSellers() {
+        val picks = bestPicks(listOf(
+            item("ONE_LOUD_VOICE", 5.0, "buy" to 1),
+            item("HALF", 3.0, "buy" to 2, "neutral" to 2),
+            item("MOST", 3.0, "buy" to 2, "neutral" to 1),
+            item("MORE_SELLERS", 5.0, "buy" to 1, "sell" to 2),
+            item("NO_VIEW", 5.0, "neutral" to 4),
+            item("DISCUSSED", 2.0, "buy" to 1, "radar" to 1),
+        ))
+        assertEquals(listOf("MOST", "HALF", "DISCUSSED", "ONE_LOUD_VOICE"), picks.map { it.name })
+    }
+
+    @Test fun searchPrefersNseThenLetterCodeAndShowsEachCompanyOnce() {
+        val found = listOf(
+            InstrumentName("BSE:500510", "Larsen & Toubro Limited"),
+            InstrumentName("BSE:LT", "Larsen & Toubro Limited"),
+            InstrumentName("LT", "Larsen & Toubro Limited"),
+            InstrumentName("BSE:531406", "ANS Limited"),
+            InstrumentName("BSE:ANSINDUS", "ANS Limited"),
+        )
+        assertEquals(listOf("LT"), rankInstruments("larsen", found.take(3)).map { it.symbol })
+        assertEquals(listOf("BSE:ANSINDUS"), rankInstruments("ans", found.drop(3)).map { it.symbol })
+        assertEquals(listOf("BSE:531406"), rankInstruments("531406", found.subList(3, 4)).map { it.symbol })
+    }
+}

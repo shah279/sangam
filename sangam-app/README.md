@@ -1,7 +1,7 @@
 # Sangam — viewer app (KMM + Compose Multiplatform)
 
-Read-only app over your Supabase data: consensus by stock, creators (with their
-stock recommendations), video digests, and a fetch-health screen. Android + iOS.
+What finance creators say about each stock, how those calls turned out, and a watchlist,
+over your Supabase data. Android + iOS.
 
 ## Fastest, most reliable way to build (recommended)
 
@@ -28,14 +28,21 @@ Run the RLS read-policies + `runs` table SQL from the pipeline repo so the anon 
 can read. The app uses the ANON key only (never service_role).
 
 ## Structure
-- `model/Models.kt` — serializable rows (Channel, Video, Mention, Run) + ConsensusItem
-- `net/Supabase.kt` — Ktor PostgREST client (+ per-platform engine)
-- `data/Repository.kt` — one suspend fn per screen; consensus grouped client-side
-- `ui/` — theme, components (pills, action bar, badges), Navigator, 6 screens
-- `Config.kt` — URL + anon key (fill these)
+- `model/Models.kt`: rows from Supabase, plus what each screen loads (Market, StockPage, RadarEntry)
+- `net/Supabase.kt`: Ktor PostgREST client (+ per-platform engine)
+- `data/Repository.kt`: every query. `BestPicks.kt` and `Votes.kt`: ranking and wording rules
+- `ui/theme/Theme.kt`: colours (light and dark), Anek Latin type. Green and red mean gain and loss only
+- `ui/components/`: rows, charts, controls. `ui/screens/`: one file per screen
+- `Config.kt`: URL + anon key (fill these)
+- `commonTest/`: ranking, wording and formatting rules (`:composeApp:testDebugUnitTest`)
 
 ## Screens
-Stocks (consensus) → Stock detail (take per creator) · Creators → Creator detail
-(their recommendations + recent videos) → Video detail (full digest + long notes) ·
-Health (last run, counts, failures, reason, and live backlog). Instagram-ready: creators carry a
-`platform` badge and no screen hardcodes YouTube.
+Tabs: **Today** (stocks creators back most), **Stocks** (every mention: stocks, sectors, funds),
+**Radar** (your watchlist against its entry price), **Creators** (track record, latest videos).
+Pushed: Search (creators and every listed NSE/BSE company), Stock, Creator, Video, and Updates
+(pipeline status, opened from "Updated ..." on Today).
+
+The anon key is read-only except for `watchlist`, which Radar writes to.
+
+The app icon is an adaptive icon in `androidMain/res`; `SangamMark` draws the same logo in the app.
+The font is Anek Latin (SIL Open Font License, in `composeResources/files`).

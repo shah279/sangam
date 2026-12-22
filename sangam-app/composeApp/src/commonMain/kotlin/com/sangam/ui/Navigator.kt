@@ -1,30 +1,33 @@
 package com.sangam.ui
 
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 
-/** Destinations. Root tabs + pushable detail screens. */
+/** Destinations: four root tabs plus pushable screens. */
 sealed interface Screen {
-    data object Consensus : Screen
-    data object Sectors : Screen
-    data object BestPicks : Screen
+    data object Today : Screen
+    data object Stocks : Screen
+    data object Radar : Screen
     data object Creators : Screen
-    data object Health : Screen
-    data class StockDetail(val name: String, val instrumentType: String?) : Screen
+    data object Search : Screen
+    data object Updates : Screen
+    data class StockDetail(val symbol: String, val spokenName: String = symbol) : Screen
     data class CreatorDetail(val channelId: String, val name: String) : Screen
     data class VideoDetail(val videoId: String, val title: String) : Screen
 }
 
-class Navigator(start: Screen = Screen.Consensus) {
+class Navigator(start: Screen = Screen.Today) {
     private val stack = mutableStateListOf(start)
     val current get() = stack.last()
-    val canGoBack get() = stack.size > 1
+    val isRoot get() = stack.size == 1
+    val canGoBack get() = !isRoot || current != Screen.Today
 
-    fun push(screen: Screen) { stack.add(screen) }
-    fun pop() { if (canGoBack) stack.removeAt(stack.lastIndex) }
+    fun push(screen: Screen) { if (screen != current) stack.add(screen) }
 
-    /** Switch root tab: reset the stack to that tab. */
+    /** Back leaves a pushed screen first, then returns to Today, then exits the app. */
+    fun back() { if (!isRoot) stack.removeAt(stack.lastIndex) else selectTab(Screen.Today) }
+
     fun selectTab(tab: Screen) {
-        stack.clear(); stack.add(tab)
+        stack.add(tab)
+        stack.removeRange(0, stack.lastIndex)
     }
 }
