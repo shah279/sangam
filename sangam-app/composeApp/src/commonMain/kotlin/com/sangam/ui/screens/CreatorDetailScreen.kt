@@ -16,57 +16,86 @@ import androidx.compose.ui.unit.dp
 import com.sangam.data.Repository
 import com.sangam.data.Stance
 import com.sangam.data.stanceOf
+import com.sangam.model.Mention
 import com.sangam.model.ScorecardEntry
 import com.sangam.model.StockInfo
+import com.sangam.model.Video
 import com.sangam.ui.*
 import com.sangam.ui.components.*
 import com.sangam.ui.theme.SangamTheme
+import com.sangam.util.DateFilter
 import com.sangam.util.relativeDay
+
+private enum class CallSort(val label: String) {
+    LATEST("Newest first"), CONVICTION("Highest conviction"), BUYS("Buy calls first")
+}
 
 @Composable
 fun CreatorDetailScreen(nav: Navigator, channelId: String, name: String) {
-    var tab by rememberSaveable { mutableStateOf(0) }
-    var buysOnly by rememberSaveable { mutableStateOf(false) }
+    var period by rememberSaveable { mutableStateOf(DateFilter.ALL.ordinal) }
+    var sort by rememberSaveable { mutableStateOf(0) }
     val loader = rememberLoader(channelId) {
         val page = Repository.creatorPage(channelId)
         page to Repository.stockInfo(page.mentions.filter { it.instrumentType == "stock" }.mapNotNull { it.resolvedSymbol })
     }
+    val periodPicker = @Composable { Picker(DateFilter.entries.map { it.label }, period, "Change period") { period = it } }
+
     Column(Modifier.fillMaxSize()) {
         BackHeader("Creator", nav::back)
-        Loaded(loader) { (page, info) ->
-            val calls = remember(page, buysOnly) { page.mentions.filter { !buysOnly || stanceOf(it.action) == Stance.BUY } }
-            LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), pushedListPadding()) {
-                item {
-                    Column(Modifier.padding(horizontal = Gutter), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Column {
-                            Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
-                            val sebi = page.score?.isSebiRegistered ?: page.mentions.firstOrNull()?.video?.channel?.isSebiRegistered
-                            if (sebi == true) SebiTag()
-                        }
-                        page.score?.let { Score(it) }
-                        Segmented(listOf("Calls", "Videos"), tab) { tab = it }
-                        if (tab == 0) Picker(listOf("All mentions", "Buy calls only"), if (buysOnly) 1 else 0, "Filter calls") { buysOnly = it == 1 }
-                        else Spacer(Modifier.height(4.dp))
-                    }
+        val page = loader.data?.first
+        Column(Modifier.padding(start = Gutter, end = Gutter, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column {
+                Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+                val sebi = page?.score?.isSebiRegistered ?: page?.mentions?.firstOrNull()?.video?.channel?.isSebiRegistered
+                if (sebi == true) SebiTag()
+            }
+            page?.score?.let { Score(it) }
+        }
+        SwipeTabs(listOf("Calls", "Videos")) { tab ->
+            Column(Modifier.fillMaxSize()) {
+                PickerRow {
+                    periodPicker()
+                    if (tab == 0) Picker(CallSort.entries.map { it.label }, sort, "Change order") { sort = it }
                 }
-                if (tab == 0) {
-                    if (calls.isEmpty()) item { Message("No calls yet", "Nothing from this creator's recent videos.") }
-                    items(calls) { m ->
-                        val symbol = m.resolvedSymbol ?: m.rawMention.orEmpty()
-                        val known: StockInfo? = info[symbol]
-                        val title = if (m.instrumentType == "stock") displayName(known, m.rawMention ?: symbol) else themeName(symbol)
-                        CallRow(m, title, sebi = false, since = null) { nav.push(Screen.StockDetail(symbol, m.rawMention ?: symbol)) }
-                    }
-                } else {
-                    if (page.videos.isEmpty()) item { Message("No videos yet", "New uploads appear here after the next update.") }
-                    items(page.videos, key = { it.videoId }) { video ->
-                        ListRow({ nav.push(Screen.VideoDetail(video.videoId, video.title ?: "")) }) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(video.title ?: "Untitled video", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(relativeDay(video.publishedAt), style = MaterialTheme.typography.bodySmall, color = SangamTheme.colors.muted)
-                            }
-                        }
-                    }
+                Loaded(loader) { (data, info) ->
+                    if (tab == 0) Calls(nav, data.mentions, info, DateFilter.entries[period], CallSort.entries[sort])
+                    else Videos(nav, data.videos, DateFilter.entries[period])
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Calls(nav: Navigator, mentions: List<Mention>, info: Map<String, StockInfo>, period: DateFilter, sort: CallSort) {
+    val calls = remember(mentions, period, sort) {
+        val inPeriod = mentions.filter { period.matches(it.video?.publishedAt) }
+        when (sort) {
+            CallSort.LATEST -> inPeriod
+            CallSort.CONVICTION -> inPeriod.sortedByDescending { it.conviction ?: 0 }
+            CallSort.BUYS -> inPeriod.sortedBy { stanceOf(it.action) != Stance.BUY }
+        }
+    }
+    if (calls.isEmpty()) return Message("No calls in this period", "Try a longer one.")
+    LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), pushedListPadding()) {
+        items(calls) { m ->
+            val symbol = m.resolvedSymbol ?: m.rawMention.orEmpty()
+            val title = if (m.instrumentType == "stock") displayName(info[symbol], m.rawMention ?: symbol) else themeName(symbol)
+            CallRow(m, title, sebi = false, since = null) { nav.push(Screen.StockDetail(symbol, m.rawMention ?: symbol)) }
+        }
+    }
+}
+
+@Composable
+private fun Videos(nav: Navigator, all: List<Video>, period: DateFilter) {
+    val videos = remember(all, period) { all.filter { period.matches(it.publishedAt) } }
+    if (videos.isEmpty()) return Message("No videos in this period", "Try a longer one.")
+    LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), pushedListPadding()) {
+        items(videos, key = { it.videoId }) { video ->
+            ListRow({ nav.push(Screen.VideoDetail(video.videoId, video.title ?: "")) }) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(video.title ?: "Untitled video", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(relativeDay(video.publishedAt), style = MaterialTheme.typography.bodySmall, color = SangamTheme.colors.muted)
                 }
             }
         }

@@ -4,6 +4,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +38,7 @@ import com.sangam.data.Stance
 import com.sangam.data.Votes
 import com.sangam.ui.theme.SangamTheme
 import com.sangam.util.percent
+import kotlinx.coroutines.launch
 
 val Gutter = 20.dp
 
@@ -139,6 +142,22 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
         }
     }
 }
+
+/** A [Segmented] control over pages you can also swipe between. */
+@Composable
+fun SwipeTabs(labels: List<String>, modifier: Modifier = Modifier, page: @Composable (Int) -> Unit) {
+    val pager = rememberPagerState { labels.size }
+    val scope = rememberCoroutineScope()
+    Column(modifier) {
+        Segmented(labels, pager.targetPage, Modifier.padding(horizontal = Gutter)) { scope.launch { pager.animateScrollToPage(it) } }
+        HorizontalPager(pager, Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) { page(it) }
+    }
+}
+
+/** Two choices above a list, usually the period on the left and the order on the right. */
+@Composable
+fun PickerRow(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter - 4.dp), Arrangement.SpaceBetween, content = content)
 
 /** "Last 30 days ⌄": a compact choice that opens a menu. */
 @Composable

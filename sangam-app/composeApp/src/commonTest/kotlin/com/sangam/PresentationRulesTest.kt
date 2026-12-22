@@ -46,6 +46,28 @@ class PresentationRulesTest {
         assertEquals(listOf("MOST", "HALF", "DISCUSSED", "ONE_LOUD_VOICE"), picks.map { it.name })
     }
 
+    @Test fun periodScoresUseFirstCloseOnOrAfterTheCall() {
+        fun call(day: String, symbol: String, action: String = "buy", source: String = "transcript", confidence: Double? = 0.9) = Mention(
+            videoId = day, resolvedSymbol = symbol, action = action, source = source, confidence = confidence,
+            video = MentionVideo(publishedAt = "${day}T10:00:00+00:00", channelId = "c1", channel = MentionChannel(name = "Creator")),
+        )
+        val prices = mapOf(
+            "UP" to listOf(PricePoint("UP", "2026-12-14", 100.0), PricePoint("UP", "2026-12-22", 110.0)),
+            "DOWN" to listOf(PricePoint("DOWN", "2026-12-18", 200.0), PricePoint("DOWN", "2026-12-22", 180.0)),
+        )
+        val score = scoreCalls(listOf(
+            call("2026-12-12", "UP"),                  // a Saturday, so Monday's close counts
+            call("2026-12-18", "DOWN", "wait_for_dip"),
+            call("2026-12-18", "DOWN", "sell"),
+            call("2026-12-18", "DOWN", source = "description"),
+            call("2026-12-18", "DOWN", confidence = 0.4),
+            call("2026-12-18", "NO_PRICE"),
+        ), prices).single()
+        assertEquals(2, score.sampleSize)
+        assertEquals(0.0, score.avgReturnPct!!, 1e-9)
+        assertEquals(50.0, score.hitRatePct)
+    }
+
     @Test fun searchPrefersNseThenLetterCodeAndShowsEachCompanyOnce() {
         val found = listOf(
             InstrumentName("BSE:500510", "Larsen & Toubro Limited"),

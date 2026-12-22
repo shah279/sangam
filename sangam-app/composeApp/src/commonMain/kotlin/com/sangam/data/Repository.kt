@@ -176,6 +176,28 @@ object Repository {
     /** Per-creator performance of buy calls, computed by the creator_scorecard view. */
     suspend fun creatorScorecard(): List<ScorecardEntry> = Supabase.select("creator_scorecard", "select=*")
 
+    /**
+     * The same scores for buy calls made in the last [days]. The view only covers all time;
+     * a short period needs few enough prices to work out here.
+     */
+    suspend fun creatorScorecard(days: Int): List<ScorecardEntry> = coroutineScope {
+        val since = Clock.System.now().toLocalDateTime(TimeZone.UTC).date.minus(days, DateTimeUnit.DAY)
+        val calls: List<Mention> = Supabase.select(
+            "mentions",
+            "select=*,${MENTION_EMBED.replaceFirst("videos(", "videos!inner(")}&video.published_at=gte.$since" +
+                "&instrument_type=eq.stock&resolved_symbol=not.is.null&action=in.(buy,future_opportunity,wait_for_dip)" +
+                "&order=created_at.desc&limit=1000"
+        )
+        val prices = calls.mapNotNull { it.resolvedSymbol }.distinct().chunked(900 / days).map { chunk ->
+            async {
+                Supabase.select<PricePoint>(
+                    "price_points", "symbol=${inList(chunk)}&price_date=gte.$since&select=symbol,price_date,close&order=price_date.asc"
+                )
+            }
+        }.awaitAll().flatten().groupBy { it.symbol }
+        withContext(Dispatchers.Default) { scoreCalls(calls, prices) }
+    }
+
     suspend fun creatorPage(channelId: String): CreatorPage = coroutineScope {
         val score = async {
             Supabase.select<ScorecardEntry>("creator_scorecard", "channel_id=eq.$channelId&select=*").firstOrNull()
