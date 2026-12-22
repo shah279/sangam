@@ -117,6 +117,13 @@ def run() -> StageResult:
     with db.connect() as conn:
         updated = db.upsert_price_points(conn, points)
     print(f"prices: {priced_symbols}/{len(symbols)} symbol(s) updated ({updated} price point(s))")
+    try:
+        filled = db.fill_missing_entry_prices()
+    except httpx.HTTPError as e:
+        errors.append(f"entry prices: {e}")
+    else:
+        if filled:
+            print(f"prices: filled {filled} missing radar entry price(s)")
     return StageResult("prices", priced_symbols, len(symbols), errors)
 
 

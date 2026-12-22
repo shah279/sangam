@@ -770,6 +770,28 @@ class PriceTests(unittest.TestCase):
 
         self.assertEqual(StageResult("prices", 0, 0), result)
 
+    @patch("sangam.db._do")
+    def test_missing_entry_prices_use_first_close_from_the_day_added_in_india(self, do):
+        req = httpx.Request("GET", "https://example.test")
+        do.side_effect = [
+            httpx.Response(200, request=req, json=[
+                {"id": 5, "symbol": "BODALCHEM", "added_at": "2026-09-10T20:00:00.12345+00:00"},
+                {"id": 6, "symbol": "NOPRICE", "added_at": "2026-09-11T06:00:00+00:00"},
+            ]),
+            httpx.Response(200, request=req, json=[{"close": 172.4}]),
+            httpx.Response(204, request=req),
+            httpx.Response(200, request=req, json=[]),
+        ]
+
+        self.assertEqual(1, db.fill_missing_entry_prices())
+
+        self.assertEqual("gte.2026-09-11", do.call_args_list[1].kwargs["params"]["price_date"])
+        patches = [c for c in do.call_args_list if c.args[0] == "PATCH"]
+        self.assertEqual(1, len(patches))
+        self.assertEqual({"entry_price": 172.4}, patches[0].kwargs["json"])
+        self.assertEqual({"id": "eq.5", "entry_price": "is.null"}, patches[0].kwargs["params"])
+
+    @patch("sangam.prices.db.fill_missing_entry_prices", return_value=0)
     @patch("sangam.prices.db.upsert_price_points", return_value=2)
     @patch("sangam.prices.db.symbols_needing_prices", return_value=["RELIANCE", "SECTOR:IT"])
     @patch(
@@ -777,7 +799,7 @@ class PriceTests(unittest.TestCase):
         return_value=[("2026-09-08", 1390.0), ("2026-09-09", 1400.0)],
     )
     def test_run_prices_only_priceable_symbols_on_a_trading_day(
-        self, fetch_history, _symbols, upsert
+        self, fetch_history, _symbols, upsert, fill
     ):
         with patch("sangam.prices.datetime") as mock_dt:
             mock_dt.now.return_value = datetime(2026, 9, 9, tzinfo=timezone.utc)  # Wednesday
@@ -792,6 +814,7 @@ class PriceTests(unittest.TestCase):
                 {"symbol": "RELIANCE", "price_date": "2026-09-09", "close": 1400.0},
             ],
         )
+        fill.assert_called_once_with()
         self.assertEqual(StageResult("prices", 1, 2), result)
 
 

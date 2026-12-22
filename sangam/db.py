@@ -469,6 +469,35 @@ def upsert_price_points(conn, points: list[dict], chunk_size: int = 500) -> int:
     return updated
 
 
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def fill_missing_entry_prices() -> int:
+    """Set blank watchlist entry prices to the first close on or after the day
+    the pick was added. The app saves a blank when a symbol has no cached price
+    yet. Existing entry prices are never changed."""
+    r = _do("GET", _url("watchlist"), headers=_headers(),
+            params={"select": "id,symbol,added_at", "entry_price": "is.null"}, timeout=30)
+    r.raise_for_status()
+    filled = 0
+    for pick in r.json():
+        added = datetime.fromisoformat(pick["added_at"][:19]).replace(tzinfo=timezone.utc)
+        r = _do("GET", _url("price_points"), headers=_headers(),
+                params={"select": "close", "symbol": f"eq.{pick['symbol']}",
+                        "price_date": f"gte.{added.astimezone(_IST).date().isoformat()}",
+                        "order": "price_date", "limit": 1}, timeout=30)
+        r.raise_for_status()
+        first = r.json()
+        if not first:
+            continue
+        r = _do("PATCH", _url("watchlist"), headers=_headers(),
+                params={"id": f"eq.{pick['id']}", "entry_price": "is.null"},
+                json={"entry_price": first[0]["close"]}, timeout=30)
+        r.raise_for_status()
+        filled += 1
+    return filled
+
+
 def upsert_instrument_names(conn, rows: list[dict], chunk_size: int = 500) -> int:
     """Batch-insert symbol -> company name pairs, merging on symbol."""
     updated = 0
