@@ -9,13 +9,14 @@ scheduled at different times (e.g. separate cron entries on a Termux device).
     python -m sangam.ingest unresolved         # list unresolved stock names worth a curated alias
     python -m sangam.ingest instrument_names   # refresh symbol -> company name lookup for the app
     python -m sangam.ingest prices             # fetch EOD closes for resolved symbols
+    python -m sangam.ingest ipos               # refresh IPO details, GMP and creators' IPO comments
     python -m sangam.ingest retry              # requeue terminal/legacy failures
     python -m sangam.ingest init               # verify the deployed schema only
 """
 from __future__ import annotations
 import sys
 
-from . import db, discover, captions, extract, normalize, prices
+from . import db, discover, captions, extract, ipo, normalize, prices
 from .outcome import StageResult
 
 
@@ -27,6 +28,7 @@ def run_all() -> StageResult:
         results.append(discover.discover())
         results.append(captions.run())
         results.append(extract.run())
+        results.append(run_ipos())
         errors = [message for result in results for message in result.errors]
         status = "success" if not errors else "partial"
         db.finish_run(
@@ -87,6 +89,15 @@ def run_prices() -> StageResult:
     return prices.run()
 
 
+def run_ipos() -> StageResult:
+    """A broken IPO site must not fail a run that collected videos fine."""
+    try:
+        return ipo.run()
+    except Exception as e:
+        print(f"ipos failed: {e}")
+        return StageResult("ipos", errors=[f"IPO update failed: {e}"])
+
+
 def retry_failed() -> StageResult:
     caption_count, extract_count = db.requeue_failed()
     print(f"requeued: {caption_count} caption item(s), {extract_count} extraction item(s)")
@@ -103,6 +114,7 @@ STAGES = {
     "unresolved": run_unresolved,
     "instrument_names": run_instrument_names,
     "prices": run_prices,
+    "ipos": run_ipos,
     "retry": retry_failed,
 }
 

@@ -12,6 +12,7 @@ Examples:
 Adding a channel needs NO code change — it just inserts a row the pipeline reads next run.
 """
 from __future__ import annotations
+from html import unescape
 import re
 import sys
 
@@ -19,7 +20,6 @@ import httpx
 
 from . import config, db
 
-_ID = re.compile(r'(UC[0-9A-Za-z_-]{22})')
 _UA = {"User-Agent": "Mozilla/5.0 (compatible; SangamBot/1.0)"}
 
 
@@ -40,13 +40,15 @@ def resolve(handle_or_url: str) -> tuple[str, str, str]:
     url = handle_or_url if "youtube.com" in handle_or_url else f"https://www.youtube.com/@{handle}"
     r = httpx.get(url, headers=_UA, timeout=30, follow_redirects=True)
     r.raise_for_status()
-    html = r.text
-    m = re.search(r'"(?:channelId|externalId)":"(UC[0-9A-Za-z_-]{22})"', html) or _ID.search(html)
+    page = r.text
+    # Not "channelId": the first one on the page can belong to a featured channel.
+    m = (re.search(r'"externalId":"(UC[0-9A-Za-z_-]{22})"', page)
+         or re.search(r'<link rel="canonical" href="[^"]*/channel/(UC[0-9A-Za-z_-]{22})"', page))
     if not m:
         raise RuntimeError("Could not find a channel id on that page — check the handle/URL.")
     cid = m.group(1)
-    nm = re.search(r'<meta property="og:title" content="([^"]+)"', html)
-    name = (nm.group(1) if nm else handle).strip()
+    nm = re.search(r'<meta property="og:title" content="([^"]+)"', page)
+    name = unescape(nm.group(1) if nm else handle).strip()
     return cid, name, handle
 
 

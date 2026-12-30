@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import httpx
 
 from sangam import (
-    captions, consensus, daily, db, discover, evaluate, extract, ingest, normalize, prices,
+    captions, channels, consensus, daily, db, discover, evaluate, extract, ingest, ipo, normalize, prices,
 )
 from sangam.outcome import StageResult
 
@@ -835,6 +835,7 @@ class RunHealthTests(unittest.TestCase):
     @patch("sangam.ingest.db.finish_run")
     @patch("sangam.ingest.db.start_run", return_value=42)
     @patch("sangam.ingest.db.init_schema")
+    @patch("sangam.ingest.ipo.run", return_value=StageResult("ipos", 5, 5))
     @patch("sangam.ingest.extract.run", return_value=StageResult("extract", 3, 1))
     @patch(
         "sangam.ingest.captions.run",
@@ -842,7 +843,7 @@ class RunHealthTests(unittest.TestCase):
     )
     @patch("sangam.ingest.discover.discover", return_value=StageResult("discover", 2, 2))
     def test_partial_run_is_recorded_and_reported(
-        self, _discover, _captions, _extract, _init, _start, finish
+        self, _discover, _captions, _extract, _ipo, _init, _start, finish
     ):
         result = ingest.run_all()
 
@@ -855,6 +856,95 @@ class RunHealthTests(unittest.TestCase):
             mentions=3,
             error="one blocked caption",
         )
+
+
+class CaptionPacingTests(unittest.TestCase):
+    @patch("sangam.captions.time.sleep")
+    @patch("sangam.captions.db.save_transcript")
+    @patch("sangam.captions.fetch_caption", return_value="text")
+    @patch("sangam.captions._api")
+    def test_takes_one_small_batch_with_pauses(self, _api, fetch, _save, sleep):
+        pending = [(f"v{i}", f"Video {i}", 0) for i in range(30)]
+        with patch("sangam.captions.db.videos_needing_captions", return_value=pending), \
+                patch("sangam.captions.config.CAPTION_BATCH", 12):
+            result = captions.run()
+
+        self.assertTrue(result.ok)
+        self.assertEqual(12, fetch.call_count)
+        self.assertEqual(11, sleep.call_count)
+
+
+class ChannelResolveTests(unittest.TestCase):
+    def test_ignores_featured_channel_ids(self):
+        mine, featured = "UC" + "a" * 22, "UC" + "b" * 22
+        page = (f'"channelId":"{featured}" "externalId":"{mine}"'
+                '<meta property="og:title" content="A &amp; B">')
+        response = httpx.Response(200, text=page, request=httpx.Request("GET", "https://example.test"))
+        with patch("sangam.channels.httpx.get", return_value=response):
+            self.assertEqual((mine, "A & B", "ab"), channels.resolve("@ab"))
+
+
+class IpoTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 30, 8, 0, tzinfo=timezone.utc)
+
+    def ipo(self, name, symbol=None, opened="2026-12-28", listed="2027-01-04"):
+        return {"ipo_id": name.lower().replace(" ", "-"), "name": name, "symbol": symbol,
+                "open_date": opened, "listing_date": listed, "price_high": 100}
+
+    def test_reads_trackers(self):
+        page = """<p>Search All Mainboard SME</p><b>Shriram Food Industry</b> Mainboard · NSE/BSE Open for
+            Bidding 0% Unofficial GMP ₹0 Price Band ₹52 - ₹57 Updated 30 Dec 2026, 1:28 pm Full IPO Details GMP Trend
+            <b>Transline Technologies</b> Mainboard · NSE/BSE Open for Bidding +1% Unofficial GMP ₹2.75
+            Price Band ₹252 - ₹265 Updated 30 Dec 2026, 1:28 pm Full IPO Details"""
+        rows = ipo.parse_ipo4u(page)
+        self.assertEqual([("Shriram Food Industry", 0.0), ("Transline Technologies", 2.75)],
+                         [(r["name"], r["gmp"]) for r in rows])
+        self.assertEqual("2026-12-30T13:28:00+05:30", rows[0]["as_of"].isoformat())
+
+        page = """<table><tr><th>IPO Name</th><th>Unlisted / Est.*</th></tr>
+            <tr><td>T Transline Technologies Ltd. Updated 30 Dec IST</td><td>+₹1,005 + 1.9 %</td></tr>
+            <tr><td>A Abc Ltd. Updated 31 Dec IST</td><td>-₹3 - 2 %</td></tr>
+            <tr><td>N No Quote Ltd. Updated 30 Dec IST</td><td>—</td></tr></table>"""
+        rows = ipo.parse_gmponipo(page, self.NOW)
+        self.assertEqual([("Transline Technologies Ltd.", 1005.0, 2026), ("Abc Ltd.", -3.0, 2025)],
+                         [(r["name"], r["gmp"], r["as_of"].year) for r in rows])
+
+    def test_ignores_quotes_for_listed_ipos(self):
+        quotes = [{"name": "Old One Ltd", "gmp": 5, "as_of": self.NOW}, {"name": "New One Ltd", "gmp": 7, "as_of": self.NOW}]
+        ipos = [self.ipo("Old One", listed="2026-12-30"), self.ipo("New One")]
+        rows = ipo.tracker_quotes("X", quotes, ipos, self.NOW.date())
+        self.assertEqual([("new-one", 7)], [(r["ipo_id"], r["gmp"]) for r in rows])
+
+    def test_matches_hindi_and_misheard_names_only(self):
+        for said, name in (
+            ("ट्रांसलाइन टेक्नोलॉजीज", "Transline Technologies"), ("श्रीराम फूड इंडस्ट्री", "Shriram Food Industry"),
+            ("ओसवाल केबल्स", "Oswal Cables"), ("सागर डिफेंस इंजीनियरिंग", "Sagar Defence Engineering"),
+            ("Ujjain Pharma", "Ujin Pharma"), ("Atomberg", "Atomberg Technologies"), ("OYO", "Oravel Stays"),
+        ):
+            self.assertGreater(ipo.spoken_match(said, name), 0, said)
+        for said, name in (
+            ("Indian Hotels", "Neptune Holidays"), ("Orient Technologies", "Transline Technologies"),
+            ("Jio", "Ujin Pharma"), ("SBI Card", "Supreet Chemicals"), ("अपार", "Oswal Cables"),
+        ):
+            self.assertEqual(0, ipo.spoken_match(said, name), said)
+
+    def test_links_only_comments_made_while_it_was_an_ipo(self):
+        def mention(id, said, day, title="IPO review", symbol=None):
+            return {"id": id, "raw_mention": said, "resolved_symbol": symbol, "note": None, "evidence": None,
+                    "video": {"title": title, "published_at": f"{day}T05:00:00+00:00"}}
+        ipos = [self.ipo("Oswal Cables", "OSWALCABLE")]
+        links = ipo.link_mentions([
+            mention(1, "ओसवाल केबल", "2026-12-26"),
+            mention(2, "Oswal Cables", "2027-02-01"),
+            mention(3, "Oswal", "2026-12-26", title="Market today"),
+            mention(4, "Oswal Cables", "2027-01-02", symbol="OSWALCABLE"),
+            mention(5, "Oswal Cables", "2026-12-26", symbol="OTHER"),
+        ], ipos)
+        self.assertEqual([1, 4], [link["mention_id"] for link in links])
+
+    @patch("sangam.ingest.ipo.run", side_effect=RuntimeError("site changed"))
+    def test_broken_site_does_not_stop_the_run(self, _run):
+        self.assertEqual(["IPO update failed: site changed"], ingest.run_ipos().errors)
 
 
 if __name__ == "__main__":

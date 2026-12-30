@@ -158,7 +158,7 @@ def videos_needing_captions(conn):
                           f"or(transcript_next_retry_at.is.null,transcript_next_retry_at.lte.{now}))"
                       ),
                       "select": "video_id,title,transcript_attempts,transcript_last_error",
-                      "order": "published_at",
+                      "order": "published_at.desc",
                   }, timeout=30)
     r.raise_for_status()
     return [(row["video_id"], row["title"], row.get("transcript_attempts") or 0,
@@ -496,6 +496,33 @@ def fill_missing_entry_prices() -> int:
         r.raise_for_status()
         filled += 1
     return filled
+
+
+def upsert(table: str, rows: list[dict], on_conflict: str, chunk_size: int = 500) -> int:
+    for offset in range(0, len(rows), chunk_size):
+        r = _do("POST", _url(table),
+                headers=_headers({"Prefer": "resolution=merge-duplicates"}),
+                params={"on_conflict": on_conflict},
+                json=rows[offset:offset + chunk_size], timeout=30)
+        r.raise_for_status()
+    return len(rows)
+
+
+def recent_stock_mentions(days: int) -> list[dict]:
+    """Stock mentions from videos published in the last ``days``, with their video."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    rows: list[dict] = []
+    while True:
+        r = _do("GET", _url("mentions"), headers=_headers(), params={
+            "select": "id,raw_mention,resolved_symbol,note,evidence,video:videos!inner(title,published_at)",
+            "instrument_type": "eq.stock", "video.published_at": f"gte.{since}",
+            "order": "id", "limit": 1000, "offset": len(rows),
+        }, timeout=30)
+        r.raise_for_status()
+        page = r.json()
+        rows += page
+        if len(page) < 1000:
+            return rows
 
 
 def upsert_instrument_names(conn, rows: list[dict], chunk_size: int = 500) -> int:

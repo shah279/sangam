@@ -43,6 +43,7 @@ python3 -m sangam.ingest extract   # due Gemini work only
 python3 -m sangam.ingest normalize   # backfill reviewed canonical symbols/types
 python3 -m sangam.ingest unresolved  # list unresolved stock names worth a curated alias
 python3 -m sangam.ingest prices      # fetch/backfill EOD closes for resolved stock symbols
+python3 -m sangam.ingest ipos        # refresh IPO details, GMP and creators' IPO comments (also part of a full run)
 python3 -m sangam.ingest retry       # explicitly requeue terminal/legacy failures
 python3 -m sangam.evaluate         # deterministic extraction quality gate
 python3 -m sangam.evaluate --live  # optional: re-run fixtures through Gemini

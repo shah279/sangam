@@ -32,6 +32,10 @@ GEMINI_MODEL = os.environ.get("SANGAM_GEMINI_MODEL", "gemini-3.1-flash-lite")
 PROXY_URL = os.environ.get("SANGAM_PROXY_URL")
 
 # --- Settings ---
+# YouTube blocks an IP for the rest of the day after roughly 30-45 captions in one
+# go, so take a small batch each run, with a pause between videos.
+CAPTION_BATCH = int(os.environ.get("SANGAM_CAPTION_BATCH", "12"))
+CAPTION_PAUSE_SECONDS = float(os.environ.get("SANGAM_CAPTION_PAUSE_SECONDS", "20"))
 LOOKBACK_HOURS = int(os.environ.get("SANGAM_LOOKBACK_HOURS", "24"))
 DISCOVERY_OVERLAP_HOURS = int(os.environ.get("SANGAM_DISCOVERY_OVERLAP_HOURS", "6"))
 MAX_STAGE_ATTEMPTS = int(os.environ.get("SANGAM_MAX_STAGE_ATTEMPTS", "5"))

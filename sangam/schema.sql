@@ -319,3 +319,82 @@ GROUP BY c.channel_id, c.name, c.source_type, c.is_sebi_registered;
 
 ALTER VIEW public.creator_scorecard SET (security_invoker = true);
 GRANT SELECT ON public.creator_scorecard TO anon, authenticated;
+
+-- IPOs: details, unofficial grey-market premium (GMP) per source per day, and the
+-- creator mentions that are about each IPO (see sangam/ipo.py). An IPO has no
+-- exchange symbol while creators discuss it, hence the separate link table.
+CREATE TABLE IF NOT EXISTS ipos (
+    ipo_id            TEXT PRIMARY KEY,
+    name              TEXT NOT NULL,
+    symbol            TEXT,
+    segment           TEXT,             -- mainboard | sme
+    price_low         NUMERIC,
+    price_high        NUMERIC,
+    min_shares        INT,              -- smallest application, already 2 lots for SME
+    issue_size_cr     NUMERIC,
+    open_date         DATE,
+    close_date        DATE,
+    listing_date      DATE,             -- expected until listing_price is set
+    listing_price     NUMERIC,
+    subscribed_times  NUMERIC,
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ipo_gmp (
+    ipo_id      TEXT NOT NULL REFERENCES ipos(ipo_id) ON DELETE CASCADE,
+    source      TEXT NOT NULL,
+    quote_date  DATE NOT NULL,
+    gmp         NUMERIC NOT NULL,
+    as_of       TIMESTAMPTZ NOT NULL,   -- when the source says it was updated
+    PRIMARY KEY (ipo_id, source, quote_date)
+);
+
+CREATE TABLE IF NOT EXISTS ipo_mentions (
+    mention_id  BIGINT PRIMARY KEY REFERENCES mentions(id) ON DELETE CASCADE,
+    ipo_id      TEXT NOT NULL REFERENCES ipos(ipo_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_ipo_mentions_ipo ON ipo_mentions(ipo_id);
+
+ALTER TABLE public.ipos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ipo_gmp ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ipo_mentions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.ipos, public.ipo_gmp, public.ipo_mentions FROM anon, authenticated;
+GRANT SELECT ON TABLE public.ipos, public.ipo_gmp, public.ipo_mentions TO anon, authenticated;
+DROP POLICY IF EXISTS "public read ipos" ON public.ipos;
+DROP POLICY IF EXISTS "public read ipo_gmp" ON public.ipo_gmp;
+DROP POLICY IF EXISTS "public read ipo_mentions" ON public.ipo_mentions;
+CREATE POLICY "public read ipos" ON public.ipos FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "public read ipo_gmp" ON public.ipo_gmp FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "public read ipo_mentions" ON public.ipo_mentions FOR SELECT TO anon, authenticated USING (true);
+
+-- One row per IPO with its latest quote from each source. Sources that stopped
+-- updating are left out of the average: only quotes within 36 hours of that IPO's
+-- newest one count.
+CREATE OR REPLACE VIEW public.ipo_board AS
+WITH latest AS (
+    SELECT DISTINCT ON (ipo_id, source) ipo_id, source, gmp, as_of
+    FROM public.ipo_gmp
+    ORDER BY ipo_id, source, as_of DESC
+),
+fresh AS (
+    SELECT l.*
+    FROM latest l
+    JOIN (SELECT ipo_id, MAX(as_of) AS newest FROM latest GROUP BY ipo_id) n USING (ipo_id)
+    WHERE l.as_of >= n.newest - INTERVAL '36 hours'
+)
+SELECT
+    i.*,
+    g.gmp_avg, g.gmp_low, g.gmp_high,
+    COALESCE(g.quotes, '[]'::json) AS quotes
+FROM public.ipos i
+LEFT JOIN (
+    SELECT
+        ipo_id,
+        ROUND(AVG(gmp), 2) AS gmp_avg, MIN(gmp) AS gmp_low, MAX(gmp) AS gmp_high,
+        json_agg(json_build_object('source', source, 'gmp', gmp, 'as_of', as_of) ORDER BY source) AS quotes
+    FROM fresh
+    GROUP BY ipo_id
+) g USING (ipo_id);
+
+ALTER VIEW public.ipo_board SET (security_invoker = true);
+GRANT SELECT ON public.ipo_board TO anon, authenticated;

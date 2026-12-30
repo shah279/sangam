@@ -4,6 +4,10 @@ Mixed-language channels: we prefer configured Hindi/English tracks and then a
 human-made track within that language. If the host IP gets blocked,
 set SANGAM_PROXY_URL in .env — no code change needed."""
 from __future__ import annotations
+
+import random
+import time
+
 from youtube_transcript_api import (
     AgeRestricted,
     IpBlocked,
@@ -130,7 +134,10 @@ def run() -> StageResult:
         processed += 1
         print(f"  no captions: {title} ({permanent_reason})")
 
-    for video_id, title, previous_attempts in ready:
+    batch, waiting = ready[:config.CAPTION_BATCH], len(ready[config.CAPTION_BATCH:])
+    for index, (video_id, title, previous_attempts) in enumerate(batch):
+        if index:
+            time.sleep(config.CAPTION_PAUSE_SECONDS * random.uniform(0.7, 1.5))
         attempt = previous_attempts + 1
         try:
             text = fetch_caption(api, video_id)
@@ -179,7 +186,8 @@ def run() -> StageResult:
             print(f"  ! {message}; status={status}")
         processed += 1
 
-    print(f"captions: {done}/{len(pending)} transcribed; {len(errors)} error(s)")
+    print(f"captions: {done}/{len(pending)} transcribed; "
+          f"{waiting} left for the next run; {len(errors)} error(s)")
     return StageResult("captions", done, processed, errors)
 
 
