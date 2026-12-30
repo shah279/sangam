@@ -32,6 +32,8 @@ fun dayMonth(date: LocalDate): String {
     return "${date.dayOfMonth} $month" + if (date.year == year) "" else " ${date.year}"
 }
 
+fun today(): LocalDate = Clock.System.now().toLocalDateTime(tz).date
+
 fun localDate(iso: String?): LocalDate? = parseInstant(iso)?.toLocalDateTime(tz)?.date
 
 /** "1:08 pm" today, "14 Oct" before that. */
@@ -63,4 +65,14 @@ enum class DateFilter(val label: String) {
             MONTH -> diff in 0..29
         }
     }
+}
+
+private val india = TimeZone.of("Asia/Kolkata")
+
+/** When a tracker updated its figure. Some give only the day, stored as midnight in India. */
+fun quotedAt(iso: String): String {
+    val instant = parseInstant(iso) ?: return ""
+    val local = instant.toLocalDateTime(india)
+    if (local.hour != 0 || local.minute != 0) return timeOrDay(instant)
+    return if (local.date == today()) "Today" else dayMonth(local.date)
 }

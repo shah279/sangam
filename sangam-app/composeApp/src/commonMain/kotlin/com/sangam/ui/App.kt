@@ -8,6 +8,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -21,6 +22,7 @@ val LocalSnackbar = staticCompositionLocalOf<SnackbarHostState> { error("No snac
 private enum class Tab(val screen: Screen, val label: String, val icon: ImageVector) {
     TODAY(Screen.Today, "Today", Icons.Outlined.Home),
     STOCKS(Screen.Stocks, "Stocks", Icons.Outlined.Insights),
+    IPOS(Screen.Ipos, "IPOs", Icons.Outlined.RocketLaunch),
     RADAR(Screen.Radar, "Radar", Icons.Outlined.BookmarkBorder),
     CREATORS(Screen.Creators, "Creators", Icons.Outlined.PeopleOutline),
 }
@@ -61,11 +63,13 @@ fun App() = SangamTheme {
 private fun Content(nav: Navigator, screen: Screen) = when (screen) {
     Screen.Today -> TodayScreen(nav)
     Screen.Stocks -> StocksScreen(nav)
+    Screen.Ipos -> IposScreen(nav)
     Screen.Radar -> RadarScreen(nav)
     Screen.Creators -> CreatorsScreen(nav)
     Screen.Search -> SearchScreen(nav)
     Screen.Updates -> UpdatesScreen(nav)
     is Screen.StockDetail -> StockDetailScreen(nav, screen.symbol, screen.spokenName)
+    is Screen.IpoDetail -> IpoDetailScreen(nav, screen.id, screen.name)
     is Screen.CreatorDetail -> CreatorDetailScreen(nav, screen.channelId, screen.name)
     is Screen.VideoDetail -> VideoDetailScreen(nav, screen.videoId, screen.title)
 }
@@ -94,6 +98,7 @@ private fun TabBar(nav: Navigator) {
 
 private fun keyFor(s: Screen): String = when (s) {
     is Screen.StockDetail -> "stock:${s.symbol}"
+    is Screen.IpoDetail -> "ipo:${s.id}"
     is Screen.CreatorDetail -> "creator:${s.channelId}"
     is Screen.VideoDetail -> "video:${s.videoId}"
     else -> s.toString()

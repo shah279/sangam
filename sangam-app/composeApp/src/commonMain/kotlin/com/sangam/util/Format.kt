@@ -40,3 +40,9 @@ fun shortCompanyName(registered: String): String =
 /** "BSE:531406" -> "531406, BSE"; "RRKABEL" -> "RRKABEL, NSE". */
 fun tickerLabel(symbol: String): String =
     if (":" in symbol) "${symbol.substringAfter(":")}, ${symbol.substringBefore(":")}" else "$symbol, NSE"
+
+/** "₹14,840", keeping paise only when there are any: "₹21.07". */
+fun rupees(value: Double): String = money(value).removeSuffix(".00")
+
+/** "2,544.1" */
+fun oneDecimal(value: Double): String = percent(value).removeSuffix("%")

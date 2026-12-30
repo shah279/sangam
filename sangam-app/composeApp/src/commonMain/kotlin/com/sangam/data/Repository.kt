@@ -24,6 +24,9 @@ object Repository {
     private const val QUOTE_CHUNK = 100
     private const val QUOTE_DAYS = 10
 
+    private const val IPO_DAYS = 180
+    private const val IPO_MENTION_SELECT = "select=ipo_id,mention:mentions(*,$MENTION_EMBED)"
+
     private const val TTL_MS = 120_000L
     private fun now() = Clock.System.now().toEpochMilliseconds()
     private fun fresh(at: Long) = now() - at < TTL_MS
@@ -153,6 +156,25 @@ object Repository {
         ).first()
 
     suspend fun removeFromWatchlist(id: Long) = Supabase.delete("watchlist", "id=eq.$id")
+
+    // --- IPOs ---
+
+    /** IPOs opened in the last [IPO_DAYS], newest first, with what creators said about them. */
+    suspend fun ipoBoard(): IpoBoard = coroutineScope {
+        val since = Clock.System.now().toLocalDateTime(TimeZone.UTC).date.minus(IPO_DAYS, DateTimeUnit.DAY)
+        val ipos = async { Supabase.select<Ipo>("ipo_board", "select=*&open_date=gte.$since&order=open_date.desc,name") }
+        val comments = async {
+            Supabase.select<IpoMention>("ipo_mentions", "$IPO_MENTION_SELECT&order=mention_id.desc&limit=1000")
+                .groupBy({ it.ipoId }, { it.mention }).mapValues { (_, ms) -> ms.filterNotNull() }
+        }
+        IpoBoard(ipos.await(), comments.await())
+    }
+
+    suspend fun ipoPage(id: String): IpoPage = coroutineScope {
+        val ipo = async { Supabase.select<Ipo>("ipo_board", "ipo_id=eq.${literal(id)}&select=*&limit=1").first() }
+        val comments = async { Supabase.select<IpoMention>("ipo_mentions", "ipo_id=eq.${literal(id)}&$IPO_MENTION_SELECT") }
+        IpoPage(ipo.await(), comments.await().mapNotNull { it.mention }.latestFirst())
+    }
 
     // --- Creators and videos ---
 

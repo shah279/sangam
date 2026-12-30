@@ -29,11 +29,11 @@ fun convictionLabel(conviction: Int?): String? = when (conviction) {
 data class Votes(val buy: Int, val neutral: Int, val sell: Int) {
     val total get() = buy + neutral + sell
 
-    fun verdict(): String = when {
-        buy > 0 && sell > 0 -> "Split: $buy buy, $sell sell"
-        total == 1 -> if (buy == 1) "1 creator says buy" else if (sell == 1) "1 creator says sell" else "1 creator, neutral"
-        buy > 0 -> "$buy of $total say buy"
-        sell > 0 -> "$sell of $total say sell"
+    fun verdict(buyWord: String = "buy", sellWord: String = "sell"): String = when {
+        buy > 0 && sell > 0 -> "Split: $buy $buyWord, $sell $sellWord"
+        total == 1 -> if (buy == 1) "1 creator says $buyWord" else if (sell == 1) "1 creator says $sellWord" else "1 creator, neutral"
+        buy > 0 -> "$buy of $total say $buyWord"
+        sell > 0 -> "$sell of $total say $sellWord"
         else -> "$total creators, all neutral"
     }
 }

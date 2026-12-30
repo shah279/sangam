@@ -5,6 +5,7 @@ import com.sangam.data.votesOf
 import com.sangam.util.parseInstant
 import com.sangam.util.percentChange
 
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -174,3 +175,42 @@ data class StockPage(
 data class RadarEntry(val item: WatchlistItem, val info: StockInfo?, val closes: List<Double>)
 
 data class CreatorPage(val mentions: List<Mention>, val videos: List<Video>, val score: ScorecardEntry?)
+
+@Serializable
+data class GmpQuote(
+    val source: String,
+    val gmp: Double,
+    @SerialName("as_of") val asOf: String,
+)
+
+/** A row of the ipo_board view. GMP is the unofficial grey-market premium, in rupees per share. */
+@Serializable
+data class Ipo(
+    @SerialName("ipo_id") val id: String,
+    val name: String,
+    val symbol: String? = null,
+    val segment: String? = null,
+    @SerialName("price_low") val priceLow: Double? = null,
+    @SerialName("price_high") val priceHigh: Double? = null,
+    @SerialName("min_shares") val minShares: Int? = null,
+    @SerialName("issue_size_cr") val issueSizeCr: Double? = null,
+    @SerialName("open_date") val openDate: LocalDate? = null,
+    @SerialName("close_date") val closeDate: LocalDate? = null,
+    @SerialName("listing_date") val listingDate: LocalDate? = null,
+    @SerialName("listing_price") val listingPrice: Double? = null,
+    @SerialName("subscribed_times") val subscribedTimes: Double? = null,
+    @SerialName("gmp_avg") val gmpAvg: Double? = null,
+    @SerialName("gmp_low") val gmpLow: Double? = null,
+    @SerialName("gmp_high") val gmpHigh: Double? = null,
+    val quotes: List<GmpQuote> = emptyList(),
+) {
+    val gmpPercent: Double? get() = priceHigh?.takeIf { it > 0 }?.let { price -> gmpAvg?.let { it / price * 100 } }
+    val listingGain: Double? get() = priceHigh?.let { price -> listingPrice?.let { percentChange(price, it) } }
+}
+
+@Serializable
+data class IpoMention(@SerialName("ipo_id") val ipoId: String, val mention: Mention? = null)
+
+data class IpoBoard(val ipos: List<Ipo>, val comments: Map<String, List<Mention>>)
+
+data class IpoPage(val ipo: Ipo, val comments: List<Mention>)

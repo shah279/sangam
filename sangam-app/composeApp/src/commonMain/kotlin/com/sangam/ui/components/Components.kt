@@ -21,8 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -47,19 +51,21 @@ val Gutter = 20.dp
 fun pushedListPadding(): PaddingValues =
     PaddingValues(bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
 
-/** The logo: several voices pointing at one stock. */
+/** The logo, "Confluence": two rivers meet and rise as one line. */
 @Composable
 fun SangamMark(size: Dp, modifier: Modifier = Modifier) {
     val c = SangamTheme.colors
     Box(modifier.size(size).drawBehind {
         val u = this.size.width / 100f
-        fun at(x: Float, y: Float) = Offset(x * u, y * u)
-        val hub = at(70f, 50f)
-        listOf(at(20f, 21f) to c.river, at(14f, 50f) to c.ink, at(20f, 79f) to c.marigold).forEach { (voice, color) ->
-            drawLine(color, voice, hub, 7f * u)
-            drawCircle(color, 9f * u, voice)
+        fun curve(vararg p: Float) = Path().apply {
+            moveTo(p[0] * u, p[1] * u)
+            cubicTo(p[2] * u, p[3] * u, p[4] * u, p[5] * u, p[6] * u, p[7] * u)
         }
-        drawCircle(c.marigold, 17f * u, hub)
+        val stroke = Stroke(13f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val gold = if (c.ground.luminance() > 0.5f) Color(0xFFD88A00) else c.marigold
+        drawPath(curve(12f, 27f, 38f, 27f, 40f, 58f, 57f, 58f), c.river, style = stroke)
+        drawPath(curve(12f, 80f, 34f, 80f, 40f, 58f, 57f, 58f), gold, style = stroke)
+        drawPath(curve(57f, 58f, 70f, 58f, 74f, 42f, 88f, 22f), c.ink, style = stroke)
     })
 }
 

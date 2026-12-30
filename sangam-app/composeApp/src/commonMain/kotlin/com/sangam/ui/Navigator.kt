@@ -2,15 +2,17 @@ package com.sangam.ui
 
 import androidx.compose.runtime.mutableStateListOf
 
-/** Destinations: four root tabs plus pushable screens. */
+/** Destinations: five root tabs plus pushable screens. */
 sealed interface Screen {
     data object Today : Screen
     data object Stocks : Screen
+    data object Ipos : Screen
     data object Radar : Screen
     data object Creators : Screen
     data object Search : Screen
     data object Updates : Screen
     data class StockDetail(val symbol: String, val spokenName: String = symbol) : Screen
+    data class IpoDetail(val id: String, val name: String) : Screen
     data class CreatorDetail(val channelId: String, val name: String) : Screen
     data class VideoDetail(val videoId: String, val title: String) : Screen
 }

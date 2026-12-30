@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sangam.data.Stance
 import com.sangam.data.actionLabel
 import com.sangam.data.convictionLabel
 import com.sangam.data.stanceOf
@@ -60,11 +61,11 @@ fun StockRow(item: ConsensusItem, info: StockInfo?, onClick: () -> Unit) = ListR
 /** One creator's call: what they said, why, and how the price has moved since. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CallRow(m: Mention, title: String, sebi: Boolean, since: Double?, detail: Boolean = false, onClick: (() -> Unit)?) = ListRow(onClick) {
+fun CallRow(m: Mention, title: String, sebi: Boolean, since: Double?, detail: Boolean = false, tag: String = actionLabel(m.action), stance: Stance = stanceOf(m.action), onClick: (() -> Unit)?) = ListRow(onClick) {
     val muted = SangamTheme.colors.muted
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            ActionTag(actionLabel(m.action), stanceOf(m.action))
+            ActionTag(tag, stance)
             Text(title, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.titleSmall)
             if (sebi) SebiTag(Modifier.align(Alignment.CenterVertically))
         }

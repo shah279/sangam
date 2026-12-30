@@ -3,6 +3,7 @@ package com.sangam
 import com.sangam.data.*
 import com.sangam.model.*
 import com.sangam.util.*
+import kotlinx.datetime.LocalDate
 import kotlin.test.*
 
 class PresentationRulesTest {
@@ -79,5 +80,32 @@ class PresentationRulesTest {
         assertEquals(listOf("LT"), rankInstruments("larsen", found.take(3)).map { it.symbol })
         assertEquals(listOf("BSE:ANSINDUS"), rankInstruments("ans", found.drop(3)).map { it.symbol })
         assertEquals(listOf("BSE:531406"), rankInstruments("531406", found.subList(3, 4)).map { it.symbol })
+    }
+
+    private val today = LocalDate(2026, 12, 30)
+    private fun ipo(open: LocalDate, close: LocalDate, listing: LocalDate, price: Double? = null, gmp: Double? = null) =
+        Ipo("x", "X", priceHigh = 100.0, openDate = open, closeDate = close, listingDate = listing, listingPrice = price, gmpAvg = gmp)
+
+    @Test fun ipoTimingNamesTheNextDate() {
+        val listing = LocalDate(2027, 1, 4)
+        assertEquals("Closes today", ipo(LocalDate(2026, 12, 28), today, listing).timing(today))
+        assertEquals("Opens tomorrow", ipo(LocalDate(2026, 12, 31), LocalDate(2027, 1, 2), listing).timing(today))
+        assertEquals("Lists tomorrow", ipo(LocalDate(2026, 12, 22), LocalDate(2026, 12, 24), LocalDate(2026, 12, 31)).timing(today))
+        assertEquals("Closed, listing due", ipo(LocalDate(2026, 12, 20), LocalDate(2026, 12, 22), LocalDate(2026, 12, 28)).timing(today))
+        assertEquals(IpoPhase.LISTED, ipo(LocalDate(2026, 12, 20), LocalDate(2026, 12, 22), today, price = 90.0).phase(today))
+    }
+
+    @Test fun gmpRecordSplitsStrongFromWeak() {
+        fun listed(gmp: Double?, price: Double) = ipo(today, today, today, price, gmp)
+        val record = gmpRecord(listOf(listed(10.0, 120.0), listed(40.0, 99.0), listed(0.0, 100.0), listed(3.0, 101.0), listed(null, 150.0)))
+        assertEquals(GmpRecord(strongUp = 1, strong = 2, weakUp = 1, weak = 2), record)
+    }
+
+    @Test fun ipoVotesCountEachCreatorOnce() {
+        fun said(channel: String, action: String, conviction: Int) =
+            Mention(videoId = "v", action = action, conviction = conviction, video = MentionVideo(channelId = channel))
+        val votes = ipoVotes(listOf(said("a", "neutral", 1), said("a", "buy", 4), said("b", "sell", 3), said("c", "wait_for_dip", 5)))
+        assertEquals("Split: 1 apply, 1 avoid", votes.verdict("apply", "avoid"))
+        assertEquals(1, votes.neutral)
     }
 }
