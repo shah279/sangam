@@ -67,7 +67,7 @@ enum class DateFilter(val label: String) {
     }
 }
 
-private val india = TimeZone.of("Asia/Kolkata")
+val india = TimeZone.of("Asia/Kolkata")
 
 /** When a tracker updated its figure. Some give only the day, stored as midnight in India. */
 fun quotedAt(iso: String): String {

@@ -13,6 +13,7 @@ class PresentationRulesTest {
         assertEquals("₹12,34,567.00", money(1234567.0))
         assertEquals("$1,234,567.80", money(1234567.8, "NASDAQ:NVDA"))
         assertEquals("₹1,000.00", money(999.999))
+        assertEquals("25,078.65", money(25078.65, NIFTY))
     }
 
     @Test fun percentAndNames() {
@@ -56,6 +57,8 @@ class PresentationRulesTest {
             "UP" to listOf(PricePoint("UP", "2026-12-14", 100.0), PricePoint("UP", "2026-12-22", 110.0)),
             "DOWN" to listOf(PricePoint("DOWN", "2026-12-18", 200.0), PricePoint("DOWN", "2026-12-22", 180.0)),
         )
+        val nifty = listOf("2026-12-11" to 90.0, "2026-12-14" to 100.0, "2026-12-17" to 111.1111111111, "2026-12-22" to 110.0)
+            .map { (day, close) -> PricePoint(NIFTY, day, close) }
         val score = scoreCalls(listOf(
             call("2026-12-12", "UP"),                  // a Saturday, so Monday's close counts
             call("2026-12-18", "DOWN", "wait_for_dip"),
@@ -63,10 +66,14 @@ class PresentationRulesTest {
             call("2026-12-18", "DOWN", source = "description"),
             call("2026-12-18", "DOWN", confidence = 0.4),
             call("2026-12-18", "NO_PRICE"),
-        ), prices).single()
+        ), prices, nifty).single()
         assertEquals(2, score.sampleSize)
         assertEquals(0.0, score.avgReturnPct!!, 1e-9)
         assertEquals(50.0, score.hitRatePct)
+        // UP is measured from the 14th and DOWN from the 18th, so the Nifty is too: +10% and -1%.
+        assertEquals(4.5, score.avgNiftyPct!!, 1e-9)
+        assertEquals(-4.5, score.aheadOfNifty!!, 1e-9)
+        assertEquals(0.0, score.beatNiftyPct)
     }
 
     @Test fun searchPrefersNseThenLetterCodeAndShowsEachCompanyOnce() {

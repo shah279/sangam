@@ -17,6 +17,7 @@ import com.sangam.ui.*
 import com.sangam.ui.components.*
 import com.sangam.ui.theme.SangamTheme
 import com.sangam.util.count
+import com.sangam.util.percent
 import com.sangam.util.relativeDay
 import kotlin.math.roundToInt
 
@@ -26,6 +27,13 @@ const val MIN_CALLS_TO_JUDGE = 10
 fun hitRateText(entry: ScorecardEntry): String? =
     entry.hitRatePct?.let { "${(it / 10).roundToInt()} of 10 buy calls went up" }
 
+fun beatNiftyText(entry: ScorecardEntry): String? =
+    entry.beatNiftyPct?.let { "${(it / 10).roundToInt()} of 10 beat the Nifty" }
+
+/** "Nifty up 1.2%", over the same days as the calls. */
+fun niftyMoveText(entry: ScorecardEntry): String? =
+    entry.avgNiftyPct?.let { "Nifty ${if (it >= 0) "up" else "down"} ${percent(it)}" }
+
 fun callsText(n: Int) = count(n, "call")
 
 private enum class ScorePeriod(val label: String, val days: Int?) {
@@ -33,7 +41,7 @@ private enum class ScorePeriod(val label: String, val days: Int?) {
 }
 
 private enum class ScoreSort(val label: String) {
-    AVERAGE("Best average"), HIT_RATE("Most often right"), CALLS("Most calls"), LATEST("Newest video")
+    NIFTY("Best against Nifty"), AVERAGE("Best average"), HIT_RATE("Most often right"), CALLS("Most calls"), LATEST("Newest video")
 }
 
 private val VideoSorts = listOf("Newest video", "Name A to Z")
@@ -84,6 +92,7 @@ private fun TrackRecord(nav: Navigator, scores: List<ScorecardEntry>, latest: Ma
     val (judged, tooFew) = remember(scores, latest, sort) {
         val best = compareByDescending<ScorecardEntry> { it.avgReturnPct }
         val order = when (sort) {
+            ScoreSort.NIFTY -> compareByDescending<ScorecardEntry> { it.aheadOfNifty }.then(best)
             ScoreSort.AVERAGE -> best
             ScoreSort.HIT_RATE -> compareByDescending<ScorecardEntry> { it.hitRatePct }.then(best)
             ScoreSort.CALLS -> compareByDescending<ScorecardEntry> { it.sampleSize }.then(best)
@@ -104,17 +113,19 @@ private fun TrackRecord(nav: Navigator, scores: List<ScorecardEntry>, latest: Ma
     if (scores.isEmpty()) return Message("No buy calls to score", "No creator made a buy call with a known price in this period. Try a longer one.")
     LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), PaddingValues(top = 4.dp, bottom = 24.dp)) {
         if (judged.isNotEmpty()) item {
-            SectionTitle("Enough calls to judge", Modifier.padding(start = Gutter, end = Gutter, bottom = 10.dp), "Average move since each buy call")
+            SectionTitle("Enough calls to judge", Modifier.padding(start = Gutter, end = Gutter, bottom = 10.dp), "Average move since each buy call, and the Nifty 50 over the same days")
         }
         items(judged, key = { it.channelId }) { entry ->
             ListRow({ open(entry) }) {
                 Column(Modifier.weight(1f)) {
                     Text(entry.creatorName, style = MaterialTheme.typography.titleMedium)
                     hitRateText(entry)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+                    beatNiftyText(entry)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
                     LatestVideo(entry)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     entry.avgReturnPct?.let { Change(it, MaterialTheme.typography.titleMedium) }
+                    niftyMoveText(entry)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
                     Text(callsText(entry.sampleSize), style = MaterialTheme.typography.bodySmall, color = muted)
                 }
             }

@@ -6,6 +6,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,7 +44,10 @@ fun TodayScreen(nav: Navigator) {
     val loader = rememberLoader { Repository.market() to runCatching { Repository.lastRun() }.getOrNull() }
 
     Column(Modifier.fillMaxSize()) {
-        RootHeader("Today", mark = true) { loader.data?.second?.let { UpdatedLabel(it) { nav.push(Screen.Updates) } } }
+        RootHeader("Today", mark = true) {
+            loader.data?.second?.let { UpdatedLabel(it) { nav.push(Screen.Updates) } }
+            LocalAlerts.current?.let { AlertsButton(it.on.isNotEmpty() && !it.blocked) { nav.push(Screen.Alerts) } }
+        }
         SearchButton({ nav.push(Screen.Search) }, Modifier.padding(horizontal = Gutter))
         Loaded(loader) { (market, _) ->
             val picks = rememberComputed(market, period) {
@@ -70,6 +78,11 @@ fun TodayScreen(nav: Navigator) {
             }
         }
     }
+}
+
+@Composable
+private fun AlertsButton(on: Boolean, onClick: () -> Unit) = IconButton(onClick) {
+    if (on) Icon(Icons.Rounded.Notifications, "Alerts, on") else Icon(Icons.Outlined.NotificationsNone, "Alerts, off")
 }
 
 @Composable

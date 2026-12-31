@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.sangam.alerts.AlertSettings
 import com.sangam.ui.screens.*
 import com.sangam.ui.theme.SangamTheme
 
@@ -27,14 +28,19 @@ private enum class Tab(val screen: Screen, val label: String, val icon: ImageVec
     CREATORS(Screen.Creators, "Creators", Icons.Outlined.PeopleOutline),
 }
 
+/** Null where alerts are not available. */
+val LocalAlerts = staticCompositionLocalOf<AlertSettings?> { null }
+
+/** [open] is a screen asked for from outside, such as a tapped alert. */
 @Composable
-fun App() = SangamTheme {
+fun App(alerts: AlertSettings? = null, open: Screen? = null, onOpened: () -> Unit = {}) = SangamTheme {
     val nav = remember { Navigator() }
     val stateHolder = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(open) { open?.let { nav.open(it); onOpened() } }
     SystemBackHandler(enabled = nav.canGoBack) { nav.back() }
 
-    CompositionLocalProvider(LocalSnackbar provides snackbar) {
+    CompositionLocalProvider(LocalSnackbar provides snackbar, LocalAlerts provides alerts) {
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             snackbarHost = { SnackbarHost(snackbar, if (nav.isRoot) Modifier else Modifier.navigationBarsPadding()) },
@@ -68,6 +74,7 @@ private fun Content(nav: Navigator, screen: Screen) = when (screen) {
     Screen.Creators -> CreatorsScreen(nav)
     Screen.Search -> SearchScreen(nav)
     Screen.Updates -> UpdatesScreen(nav)
+    Screen.Alerts -> LocalAlerts.current?.let { AlertsScreen(nav, it) } ?: Unit
     is Screen.StockDetail -> StockDetailScreen(nav, screen.symbol, screen.spokenName)
     is Screen.IpoDetail -> IpoDetailScreen(nav, screen.id, screen.name)
     is Screen.CreatorDetail -> CreatorDetailScreen(nav, screen.channelId, screen.name)

@@ -5,13 +5,14 @@ import kotlin.math.roundToLong
 
 private val FOREIGN = listOf("NASDAQ:", "NYSE:")
 
-/** "₹1,04,250.50": Indian grouping, or "$" with western grouping for US stocks. */
+/** "₹1,04,250.50": Indian grouping, or "$" with western grouping for US stocks. An index has no currency. */
 fun money(value: Double, symbol: String = ""): String {
     val foreign = FOREIGN.any { symbol.startsWith(it) }
     val cents = (abs(value) * 100).roundToLong()
     val whole = group((cents / 100).toString(), if (foreign) 3 else 2)
     val sign = if (value < 0) "-" else ""
-    return "$sign${if (foreign) "$" else "₹"}$whole.${(cents % 100).toString().padStart(2, '0')}"
+    val currency = if (foreign) "$" else if (symbol.startsWith("INDEX:")) "" else "₹"
+    return "$sign$currency$whole.${(cents % 100).toString().padStart(2, '0')}"
 }
 
 private fun group(digits: String, size: Int): String {

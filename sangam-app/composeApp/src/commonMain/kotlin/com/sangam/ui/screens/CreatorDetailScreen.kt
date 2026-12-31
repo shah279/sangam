@@ -24,6 +24,7 @@ import com.sangam.ui.*
 import com.sangam.ui.components.*
 import com.sangam.ui.theme.SangamTheme
 import com.sangam.util.DateFilter
+import com.sangam.util.oneDecimal
 import com.sangam.util.relativeDay
 
 private enum class CallSort(val label: String) {
@@ -106,15 +107,27 @@ private fun Videos(nav: Navigator, all: List<Video>, period: DateFilter) {
 private fun Score(score: ScorecardEntry) {
     val c = SangamTheme.colors
     Surface(shape = MaterialTheme.shapes.large, color = c.surface) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (score.sampleSize < MIN_CALLS_TO_JUDGE) {
                 Text("${callsText(score.sampleSize)} so far, too few to judge", style = MaterialTheme.typography.bodyLarge)
-            } else {
+                return@Column
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     hitRateText(score)?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
                     Text("Average since each of ${callsText(score.sampleSize)}", style = MaterialTheme.typography.bodySmall, color = c.muted)
                 }
                 score.avgReturnPct?.let { Change(it, MaterialTheme.typography.titleLarge) }
+            }
+            score.aheadOfNifty?.let { ahead ->
+                HorizontalDivider()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${if (ahead >= 0) "Ahead of" else "Behind"} the Nifty by ${oneDecimal(ahead)} points", style = MaterialTheme.typography.titleSmall)
+                        beatNiftyText(score)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
+                    }
+                    niftyMoveText(score)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.muted) }
+                }
             }
         }
     }

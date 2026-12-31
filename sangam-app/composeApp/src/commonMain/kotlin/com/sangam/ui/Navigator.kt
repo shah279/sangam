@@ -11,6 +11,7 @@ sealed interface Screen {
     data object Creators : Screen
     data object Search : Screen
     data object Updates : Screen
+    data object Alerts : Screen
     data class StockDetail(val symbol: String, val spokenName: String = symbol) : Screen
     data class IpoDetail(val id: String, val name: String) : Screen
     data class CreatorDetail(val channelId: String, val name: String) : Screen
@@ -27,6 +28,17 @@ class Navigator(start: Screen = Screen.Today) {
 
     /** Back leaves a pushed screen first, then returns to Today, then exits the app. */
     fun back() { if (!isRoot) stack.removeAt(stack.lastIndex) else selectTab(Screen.Today) }
+
+    /** Opens [screen] from outside the app, with Today behind it unless it is a tab itself. */
+    fun open(screen: Screen) {
+        if (!screen.isTab) selectTab(Screen.Today)
+        openFrom(screen)
+    }
+
+    /** Switches to a tab, or adds any other screen on top of this one. */
+    fun openFrom(screen: Screen) = if (screen.isTab) selectTab(screen) else push(screen)
+
+    private val Screen.isTab get() = this == Screen.Today || this == Screen.Ipos || this == Screen.Radar
 
     fun selectTab(tab: Screen) {
         stack.add(tab)

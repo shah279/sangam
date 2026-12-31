@@ -65,6 +65,7 @@ data class Mention(
     @SerialName("long_note") val longNote: String? = null,
     val evidence: String? = null,
     val source: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
     val video: MentionVideo? = null,
 )
 
@@ -118,7 +119,13 @@ data class ScorecardEntry(
     @SerialName("sample_size") val sampleSize: Int,
     @SerialName("avg_return_pct") val avgReturnPct: Double? = null,
     @SerialName("hit_rate_pct") val hitRatePct: Double? = null,
-)
+    // The Nifty 50 over the same days as the calls, and the share of calls that did better.
+    @SerialName("avg_nifty_pct") val avgNiftyPct: Double? = null,
+    @SerialName("beat_nifty_pct") val beatNiftyPct: Double? = null,
+) {
+    /** Percentage points ahead of the Nifty 50, negative when behind. */
+    val aheadOfNifty: Double? get() = avgReturnPct?.let { mine -> avgNiftyPct?.let { mine - it } }
+}
 
 @Serializable
 data class WatchlistItem(

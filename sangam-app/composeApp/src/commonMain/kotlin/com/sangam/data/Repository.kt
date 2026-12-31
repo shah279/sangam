@@ -1,8 +1,10 @@
 package com.sangam.data
 
+import com.sangam.alerts.AlertData
 import com.sangam.model.*
 import com.sangam.net.Supabase
 import com.sangam.util.parseInstant
+import com.sangam.util.shortCompanyName
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,6 +21,9 @@ object Repository {
 
     private const val MENTION_EMBED =
         "video:videos(title,url,published_at,channel_id,channel:channels(name,source_type,is_sebi_registered,platform))"
+
+    /** The same embed, but only for mentions whose video matches a filter on it. */
+    private val MENTION_EMBED_INNER = MENTION_EMBED.replaceFirst("videos(", "videos!inner(")
 
     // PostgREST returns at most 1000 rows; 100 symbols x 10 calendar days stays under that.
     private const val QUOTE_CHUNK = 100
@@ -176,6 +181,28 @@ object Repository {
         IpoPage(ipo.await(), comments.await().mapNotNull { it.mention }.latestFirst())
     }
 
+    // --- Alerts ---
+
+    suspend fun alertData(): AlertData = coroutineScope {
+        val today = Clock.System.now().toLocalDateTime(TimeZone.UTC).date
+        val ipos = async {
+            Supabase.select<Ipo>("ipo_board", "select=*&listing_price=is.null&close_date=gte.${today.minus(1, DateTimeUnit.DAY)}")
+        }
+        val radar = async { Supabase.select<WatchlistItem>("watchlist", "select=*") }
+        val mentions: List<Mention> = Supabase.select(
+            "mentions",
+            "select=*,$MENTION_EMBED_INNER&video.published_at=gte.${today.minus(6, DateTimeUnit.DAY)}" +
+                "&instrument_type=eq.stock&resolved_symbol=not.is.null&order=created_at.desc&limit=1000"
+        )
+        // Only stocks that can end up in an alert need their company name.
+        val symbols = radar.await().map { it.symbol } + mentions.groupBy { it.resolvedSymbol!! }
+            .filterValues { ms -> ms.distinctBy { it.video?.channelId }.size > 1 }.keys
+        val names = symbols.distinct().chunked(QUOTE_CHUNK).map { chunk ->
+            async { Supabase.select<InstrumentName>("instrument_names", "symbol=${inList(chunk)}&select=symbol,name") }
+        }.awaitAll().flatten().associate { it.symbol to shortCompanyName(it.name) }
+        AlertData(mentions, ipos.await(), radar.await(), names)
+    }
+
     // --- Creators and videos ---
 
     suspend fun channels(): List<Channel> {
@@ -206,7 +233,7 @@ object Repository {
         val since = Clock.System.now().toLocalDateTime(TimeZone.UTC).date.minus(days, DateTimeUnit.DAY)
         val calls: List<Mention> = Supabase.select(
             "mentions",
-            "select=*,${MENTION_EMBED.replaceFirst("videos(", "videos!inner(")}&video.published_at=gte.$since" +
+            "select=*,$MENTION_EMBED_INNER&video.published_at=gte.$since" +
                 "&instrument_type=eq.stock&resolved_symbol=not.is.null&action=in.(buy,future_opportunity,wait_for_dip)" +
                 "&order=created_at.desc&limit=1000"
         )
@@ -217,7 +244,8 @@ object Repository {
                 )
             }
         }.awaitAll().flatten().groupBy { it.symbol }
-        withContext(Dispatchers.Default) { scoreCalls(calls, prices) }
+        val nifty = priceHistory(NIFTY, since.toString())
+        withContext(Dispatchers.Default) { scoreCalls(calls, prices, nifty) }
     }
 
     suspend fun creatorPage(channelId: String): CreatorPage = coroutineScope {
