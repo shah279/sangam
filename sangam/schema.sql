@@ -265,11 +265,12 @@ CREATE POLICY "public read instrument_names" ON public.instrument_names FOR SELE
 -- call (buy / future_opportunity / wait_for_dip), the entry price is the
 -- first cached close on or after the mention's publish date, and the
 -- current price is the latest cached close. Aggregated per creator into a
--- sample size, average return, and hit rate. This is deliberately a view
--- (computed in Postgres, not fetched raw and crunched on the phone) since it
--- joins mentions against the full price_points history — pushing that join
--- to the database keeps the app's payload to one small row per creator
--- instead of pulling years of daily closes down to compute client-side.
+-- sample size, average return, hit rate, and the Nifty 50's return over the
+-- same days. This is deliberately a view (computed in Postgres, not fetched
+-- raw and crunched on the phone) since it joins mentions against the full
+-- price_points history — pushing that join to the database keeps the app's
+-- payload to one small row per creator instead of pulling years of daily
+-- closes down to compute client-side.
 -- security_invoker means the querying role's own grants/RLS apply — already
 -- fine here since every underlying table already grants anon/authenticated
 -- read access.
@@ -288,20 +289,35 @@ WITH bullish_calls AS (
       AND m.source IS DISTINCT FROM 'description'
       AND (m.confidence IS NULL OR m.confidence >= 0.55)
 ),
-entry_prices AS (
-    SELECT DISTINCT ON (bc.id)
-        bc.id, bc.channel_id, bc.symbol, pp.close AS entry_price
-    FROM bullish_calls bc
-    JOIN public.price_points pp
-      ON pp.symbol = bc.symbol AND pp.price_date >= bc.call_date
-    ORDER BY bc.id, pp.price_date ASC
-),
 scored_calls AS (
+    -- LATERAL + LIMIT 1 reads one row per call from the (symbol, price_date) key
+    -- instead of sorting the whole price history.
     SELECT
-        ep.channel_id,
-        (lp.close - ep.entry_price) / NULLIF(ep.entry_price, 0) * 100 AS return_pct
-    FROM entry_prices ep
-    JOIN public.latest_prices lp ON lp.symbol = ep.symbol
+        bc.channel_id,
+        (latest.close - entry.close) / NULLIF(entry.close, 0) * 100 AS return_pct,
+        (nifty_latest.close - nifty_entry.close) / NULLIF(nifty_entry.close, 0) * 100 AS nifty_pct
+    FROM bullish_calls bc
+    CROSS JOIN LATERAL (
+        SELECT close, price_date FROM public.price_points
+        WHERE symbol = bc.symbol AND price_date >= bc.call_date
+        ORDER BY price_date LIMIT 1
+    ) entry
+    CROSS JOIN LATERAL (
+        SELECT close, price_date FROM public.price_points
+        WHERE symbol = bc.symbol
+        ORDER BY price_date DESC LIMIT 1
+    ) latest
+    -- The Nifty 50 over the same days as the call.
+    LEFT JOIN LATERAL (
+        SELECT close FROM public.price_points
+        WHERE symbol = 'INDEX:NIFTY_50' AND price_date <= entry.price_date
+        ORDER BY price_date DESC LIMIT 1
+    ) nifty_entry ON true
+    LEFT JOIN LATERAL (
+        SELECT close FROM public.price_points
+        WHERE symbol = 'INDEX:NIFTY_50' AND price_date <= latest.price_date
+        ORDER BY price_date DESC LIMIT 1
+    ) nifty_latest ON true
 )
 SELECT
     c.channel_id,
@@ -312,7 +328,12 @@ SELECT
     ROUND(AVG(sc.return_pct)::numeric, 2) AS avg_return_pct,
     ROUND(
         (COUNT(*) FILTER (WHERE sc.return_pct > 0))::numeric / NULLIF(COUNT(*), 0) * 100, 1
-    ) AS hit_rate_pct
+    ) AS hit_rate_pct,
+    ROUND(AVG(sc.nifty_pct)::numeric, 2) AS avg_nifty_pct,
+    ROUND(
+        (COUNT(*) FILTER (WHERE sc.return_pct > sc.nifty_pct))::numeric
+            / NULLIF(COUNT(sc.nifty_pct), 0) * 100, 1
+    ) AS beat_nifty_pct
 FROM scored_calls sc
 JOIN public.channels c ON c.channel_id = sc.channel_id
 GROUP BY c.channel_id, c.name, c.source_type, c.is_sebi_registered;

@@ -806,16 +806,18 @@ class PriceTests(unittest.TestCase):
 
             result = prices.run()
 
-        fetch_history.assert_called_once_with("RELIANCE.NS")
+        self.assertEqual(["^NSEI", "RELIANCE.NS"], [c.args[0] for c in fetch_history.call_args_list])
         upsert.assert_called_once_with(
             None,
             [
+                {"symbol": "INDEX:NIFTY_50", "price_date": "2026-09-08", "close": 1390.0},
+                {"symbol": "INDEX:NIFTY_50", "price_date": "2026-09-09", "close": 1400.0},
                 {"symbol": "RELIANCE", "price_date": "2026-09-08", "close": 1390.0},
                 {"symbol": "RELIANCE", "price_date": "2026-09-09", "close": 1400.0},
             ],
         )
         fill.assert_called_once_with()
-        self.assertEqual(StageResult("prices", 1, 2), result)
+        self.assertEqual(StageResult("prices", 2, 3), result)
 
 
 class RunHealthTests(unittest.TestCase):

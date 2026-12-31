@@ -9,9 +9,10 @@ creator scorecard rather than only accumulating from today onward. Upserts on
 (symbol, price_date) make re-fetching the same range every day a no-op for
 rows that were already cached.
 
-Only symbols already resolved on a mention (mentions.resolved_symbol) are
-priced, and only on trading days: NSE/BSE are closed on weekends, so running
-this stage then would just re-confirm data that's already cached.
+Only the Nifty 50 and symbols already resolved on a mention
+(mentions.resolved_symbol) are priced, and only on trading days: NSE/BSE are
+closed on weekends, so running this stage then would just re-confirm data
+that's already cached.
 """
 from __future__ import annotations
 
@@ -32,6 +33,8 @@ _FOREIGN_PREFIXES = ("NASDAQ:", "NYSE:")
 # The app's "Add to radar" dialog uses this prefix for a BSE-only pick (one
 # with no NSE listing) — Yahoo wants a ".BO" suffix for those, not ".NS".
 _BSE_PREFIX = "BSE:"
+# Creators' calls are scored against this index (see creator_scorecard).
+BENCHMARK = {"INDEX:NIFTY_50": "^NSEI"}
 # Non-equity resolved_symbol namespaces (sectors, indices, mutual funds, ...)
 # don't have a Yahoo EOD close in this scheme yet.
 _UNPRICEABLE_PREFIXES = ("MF:", "SECTOR:", "INDEX:", "GROUP:", "COMMODITY:")
@@ -48,6 +51,8 @@ def _bse_ids_by_scrip_code() -> dict[str, str]:
 
 def yahoo_ticker(symbol: str) -> str | None:
     """Map a resolved_symbol to the ticker Yahoo expects, or None if unsupported."""
+    if symbol in BENCHMARK:
+        return BENCHMARK[symbol]
     for prefix in _FOREIGN_PREFIXES:
         if symbol.startswith(prefix):
             return symbol[len(prefix):]
@@ -94,7 +99,7 @@ def run() -> StageResult:
         print("prices: market closed today, skipping")
         return StageResult("prices", 0, 0)
 
-    symbols = db.symbols_needing_prices()
+    symbols = [*BENCHMARK, *db.symbols_needing_prices()]
     points: list[dict] = []
     errors: list[str] = []
     priced_symbols = 0
